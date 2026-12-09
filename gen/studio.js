@@ -114,7 +114,7 @@ window.__gworking = () => workingRaw;
 // Renderer + player
 // ------------------------------------------------------------------
 const sim = new GPUPentileSimulator({
-    containerSelector: "#shell",
+    containerSelector: "#display-fit",
     canvasSelector: "#preview-canvas"
 });
 window.__gsim = sim;
@@ -2828,12 +2828,57 @@ function clampPreviewWidth(px) {
     const max = bodyW - 380;   // keep the editor comfortably usable
     return Math.min(Math.max(px, min), Math.max(min, max));
 }
+
+// ------------------------------------------------------------------
+// Display aspect: Fill (responsive) or a fixed TV / device ratio,
+// letterboxed inside the preview pane like a picture-size menu.
+// ------------------------------------------------------------------
+const ASPECT_KEY = "amo.aspect";
+
+function applyDisplayAspect() {
+    const shell = $("shell");
+    const fit = $("display-fit");
+    const sel = $("f-aspect");
+    if (!shell || !fit || !sel) return;
+    if (!sel.value || sel.value === "fill") {
+        fit.style.width = "";
+        fit.style.height = "";
+        fit.style.marginLeft = "";
+        fit.style.marginTop = "";
+        return;
+    }
+    const [aw, ah] = sel.value.split(":").map(Number);
+    const target = aw / ah;
+    const sr = shell.getBoundingClientRect();
+    let w = sr.width;
+    let h = w / target;
+    if (h > sr.height) { h = sr.height; w = h * target; }
+    fit.style.width = Math.floor(w) + "px";
+    fit.style.height = Math.floor(h) + "px";
+    fit.style.marginLeft = Math.floor((sr.width - w) / 2) + "px";
+    fit.style.marginTop = Math.floor((sr.height - h) / 2) + "px";
+}
+
+(function initAspect() {
+    const sel = $("f-aspect");
+    if (!sel) return;
+    const saved = localStorage.getItem(ASPECT_KEY);
+    if (saved && [...sel.options].some(o => o.value === saved)) sel.value = saved;
+    sel.addEventListener("change", () => {
+        localStorage.setItem(ASPECT_KEY, sel.value);
+        applyDisplayAspect();
+        if (sim && sim.resize) sim.resize();
+    });
+    // The shell changes with the window and the editor split.
+    window.addEventListener("resize", applyDisplayAspect);
+    applyDisplayAspect();
+})();
 (function initDivider() {
     if (!divider) return;
     const saved = parseFloat(localStorage.getItem(PREVIEW_W_KEY));
     applyPreviewWidth(Number.isFinite(saved) ? saved : PREVIEW_W_DEFAULT);
     const canvas = $("preview-canvas");
-    const shell = $("shell");
+    const fitBox = $("display-fit");
     let dragging = false, dragStartX = 0, startW = 0;
     let pendingW = null, rafId = 0;
     let frozen = null;   // canvas size at pointerdown
@@ -2842,8 +2887,8 @@ function clampPreviewWidth(px) {
     // never stretch and never crop, so the visible aspect stays constant
     // until the real resize on release.
     function fitFrozenCanvas() {
-        if (!frozen || !canvas || !shell) return;
-        const sr = shell.getBoundingClientRect();
+        if (!frozen || !canvas || !fitBox) return;
+        const sr = fitBox.getBoundingClientRect();
         const scale = Math.min(1, sr.width / frozen.w, sr.height / frozen.h);
         const w = Math.max(1, frozen.w * scale);
         const h = Math.max(1, frozen.h * scale);
@@ -2903,6 +2948,8 @@ function clampPreviewWidth(px) {
         }
         if (sim && sim.setResizePaused) {
             sim.setResizePaused(false);
+            // The fixed-aspect box depends on the new pane width.
+            applyDisplayAspect();
             sim.resize();
         }
         const pv = $("preview-section").getBoundingClientRect().width;
