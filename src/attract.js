@@ -66,7 +66,7 @@
             // hue): every stop still reads as "the accent color", with
             // enough spread for the mixing to be visible.
             const hue = (base + (f - 0.45) * 0.17 + drift * 0.05 + 1) % 1;
-            const [r, g, b] = hslToRgb(hue, 0.78, 0.16 + 0.52 * f);
+            const [r, g, b] = hslToRgb(hue, 0.78, 0.20 + 0.58 * f);
             lut[i * 3] = r * 255;
             lut[i * 3 + 1] = g * 255;
             lut[i * 3 + 2] = b * 255;
@@ -124,8 +124,11 @@
                 // floor (the PenTile emitter response eats a lot of it).
                 const vc = 0.5 + (v - 0.5) * 1.35;
                 const nn = vc < 0 ? 0 : vc > 1 ? 1 : vc;
-                const mask = (nn - 0.16) / 0.68;
-                const k = mask <= 0 ? 0 : mask >= 1 ? 1 : mask * mask;
+                const mask = (nn - 0.10) / 0.62;
+                const m = mask <= 0 ? 0 : mask >= 1 ? 1 : mask;
+                // Linear falloff with a small floor: the hero overlay and the
+                // emitter response both eat a lot of this.
+                const k = 0.06 + 0.94 * m;
 
                 const idx = Math.min(LUT_N - 1, Math.max(0, (nn * (LUT_N - 1)) | 0)) * 3;
                 data[o++] = lut[idx] * k;

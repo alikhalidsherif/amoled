@@ -158,6 +158,9 @@ const drift = await page.evaluate(async () => {
     const h0 = window.__hueDrift.current();
     const t0 = performance.now();
     await new Promise(r => setTimeout(r, 3500));
+    // Sample after a full frame cycle: under software WebGL the renderer can
+    // hold the main thread for seconds, starving the rAF-driven hue update.
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     const t1 = performance.now();
     const h1 = window.__hueDrift.current();
     const v = getComputedStyle(document.documentElement).getPropertyValue("--accent");

@@ -1,10 +1,10 @@
 // Accent hue drift: rotates --h through the color wheel once per
 // --hue-cycle (theme.css). The starting hue is randomized per page load,
 // so every visit opens on a different color and takes 120s to travel the
-// whole wheel (3°/s). Deliberately stepped — one style update per second
-// instead of a CSS animation: an animating custom property forces a full
-// style recalc every frame, which starves low-power devices for a change
-// nobody can see at 3°/s. Driven by requestAnimationFrame rather than
+// whole wheel (3°/s). Deliberately stepped at 10 Hz instead of animated
+// per frame: an animating custom property forces a full style recalc every
+// frame, which starves low-power devices; at 3°/s a 100 ms step is 0.3° and
+// visually continuous. Driven by requestAnimationFrame rather than
 // setInterval so heavy main-thread work (the 30fps preview) cannot
 // throttle the drift into visible jumps. Reduced motion keeps the static
 // 250 fallback (no random start, no drift); hidden tabs stop entirely and
@@ -22,7 +22,7 @@
     }
 
     const CYCLE = cycleMs();
-    const STEP_MS = 1000;
+    const STEP_MS = 100;
     // Random starting hue for the drifting accent (0..360); reduced motion
     // always falls back to the static theme hue (--h initial-value, 250).
     const BASE = reduceMotion
@@ -60,7 +60,13 @@
         cycle: CYCLE,
         step: STEP_MS,
         base: BASE,
-        current: () => parseFloat(root.style.getPropertyValue("--h")) || BASE
+        // Last value written to --h (what the buttons actually show).
+        current: () => parseFloat(root.style.getPropertyValue("--h")) || BASE,
+        // Continuous hue for per-frame consumers (the attract flow):
+        // smooth even though the DOM accent is stepped.
+        exact: () => reduceMotion
+            ? BASE
+            : (BASE + (performance.now() / CYCLE) * 360) % 360
     };
 
     start();

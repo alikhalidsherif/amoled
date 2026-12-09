@@ -83,7 +83,7 @@ fn buildPalette(lut: *[768]u8, time: f64, hue_deg: f64) void {
     while (i < 256) : (i += 1) {
         const f = @as(f64, @floatFromInt(i)) / 255.0;
         const h = @mod(base + (f - 0.45) * 0.17 + drift * 0.05 + 1.0, 1.0);
-        const l = 0.16 + 0.52 * f;
+        const l = 0.20 + 0.58 * f;
         lut[i * 3] = toU8Clamp(hueChannel(h, 0.78, l, 0) * 255.0);
         lut[i * 3 + 1] = toU8Clamp(hueChannel(h, 0.78, l, 8) * 255.0);
         lut[i * 3 + 2] = toU8Clamp(hueChannel(h, 0.78, l, 4) * 255.0);
@@ -140,8 +140,9 @@ export fn fill(w: u32, h: u32, time: f64, oct_in: u32, seed: i32, hue_deg: f64) 
 
             const vc = 0.5 + (v - 0.5) * 1.35;
             const nn: f64 = if (vc < 0) 0 else if (vc > 1) 1 else vc;
-            const mask = (nn - 0.16) / 0.68;
-            const k: f64 = if (mask <= 0) 0 else if (mask >= 1) 1 else mask * mask;
+            const mask = (nn - 0.10) / 0.62;
+            const m: f64 = if (mask <= 0) 0 else if (mask >= 1) 1 else mask;
+            const k: f64 = 0.06 + 0.94 * m;
 
             var idx: i32 = @intFromFloat(@trunc(nn * 255.0));
             if (idx < 0) idx = 0;
