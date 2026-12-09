@@ -61,12 +61,7 @@
         step: STEP_MS,
         base: BASE,
         // Last value written to --h (what the buttons actually show).
-        current: () => parseFloat(root.style.getPropertyValue("--h")) || BASE,
-        // Continuous hue for per-frame consumers (the attract flow):
-        // smooth even though the DOM accent is stepped.
-        exact: () => reduceMotion
-            ? BASE
-            : (BASE + (performance.now() / CYCLE) * 360) % 360
+        current: () => parseFloat(root.style.getPropertyValue("--h")) || BASE
     };
 
     start();

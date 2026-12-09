@@ -73,11 +73,10 @@ import { loadAttractKernel } from "./attract-wasm.js";
         const stats = sim.getStats();
         const w = stats.gridCols;
         const h = stats.gridRows;
-        // Follow the drifting UI accent so the field always reads in the
-        // same color family as the buttons.
-        const hue = window.__hueDrift
-            ? (window.__hueDrift.exact ? window.__hueDrift.exact() : window.__hueDrift.current())
-            : 250;
+        // Read the SAME value the buttons render from (--h), so the field and
+        // the UI accent can never lead or lag each other. The drift updates at
+        // 10 Hz in 0.3° steps, which is below the perceptual threshold.
+        const hue = window.__hueDrift ? window.__hueDrift.current() : 250;
         const opts = { octaves: tier.octaves, seed: 7, hue };
         frame = attractFrame(w, h, t, opts) || createAttractFrame(w, h, t, opts);
         sim.loadFrameBuffer(w, h, frame);
