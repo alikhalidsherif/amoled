@@ -469,7 +469,7 @@ const TYPE_FIELDS = {
         { key: "scale", label: "Detail (scale)", kind: "eval-num", min: 0.5, max: 12, step: 0.1, def: 3.5 },
         { key: "speed", label: "Drift speed", kind: "eval-num", min: 0, max: 2, step: 0.01, def: 0.12 },
         { key: "warp", label: "Turbulence (warp)", kind: "eval-num", min: 0, max: 2, step: 0.05, def: 0.5 },
-        { key: "octaves", label: "Octaves", kind: "select", options: ["1", "2", "3", "4", "5"], def: "3" },
+        { key: "octaves", label: "Octaves", kind: "select", options: ["1", "2", "3", "4", "5"], def: 3 },
         { key: "seed", label: "Seed", kind: "int", def: 7 }
     ],
     particles: [
@@ -905,6 +905,12 @@ function buildSceneForType(type) {
         if (f.kind === "stops") scene.stops = JSON.parse(JSON.stringify(f.def));
         else if (f.kind === "palette") scene.palette = [...f.def];
         else if (f.kind === "int") scene[f.key] = f.def;
+        else if (f.kind === "select" && Array.isArray(f.options) &&
+                 f.options.every(o => /^\d+$/.test(o))) {
+            // Numeric selects (e.g. octaves) must seed numbers, not the
+            // option strings: the validator rejects "3" where 3 is expected.
+            scene[f.key] = Number(f.def);
+        }
         else if (f.kind !== "color") scene[f.key] = f.def;
         else scene[f.key] = f.def;
     }
