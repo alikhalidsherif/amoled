@@ -218,9 +218,12 @@
     .expr-wrap { position: relative; margin-top: 4px; font-family: var(--mono-font); }
     .expr-hl {
         position: absolute; inset: 0; z-index: 1; margin: 0;
-        font: 13px/1.45 var(--mono-font);
+        /* Inherit (never hardcode) the font: the textarea inherits its own
+           size from the surrounding UI, and any mismatch moves the caret
+           away from the highlighted glyphs. */
+        font: inherit; line-height: 1.45;
         padding: 4px 9px; border: 1px solid transparent; border-radius: var(--radius-sm);
-        white-space: pre-wrap; word-break: break-word; overflow: hidden;
+        white-space: pre-wrap; overflow-wrap: break-word; overflow: hidden;
         color: #b9b9c2; pointer-events: none; background: var(--panel-2);
         min-height: var(--ctl-h);
     }
@@ -228,6 +231,11 @@
         position: relative; z-index: 2; background: transparent;
         color: transparent; caret-color: var(--txt);
         -webkit-text-fill-color: transparent;
+        /* Every metric below MUST match .expr-hl, otherwise the real caret
+           drifts away from the highlighted glyphs you see. */
+        margin-top: 0; line-height: 1.45;
+        white-space: pre-wrap; overflow-wrap: break-word;
+        overflow: hidden; resize: none;
     }
     .expr-wrap textarea::selection { background: rgba(255,255,255,.18); }
     .tok-num { color: #d8c07f; }
@@ -271,8 +279,6 @@
         font-family: var(--mono-font);
         pointer-events: none; display: none; white-space: pre; line-height: 1.5;
     }
-    #inspector b { color: var(--txt); }
-
     /* ---------- layer list ---------- */
     #layer-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
     .layer-chip {
@@ -321,10 +327,6 @@
         padding: 10px 12px; margin-top: 10px; background: var(--panel-2);
     }
     .math-head { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
-    .math-head .m-title {
-        flex: 1; color: var(--dim); font-size: 10px;
-        text-transform: uppercase; letter-spacing: .09em;
-    }
     .math-head select { width: auto; min-height: var(--ctl-h-sm); height: var(--ctl-h-sm);
         padding: 2px 6px; margin-top: 0; }
     .math-head button { min-height: var(--ctl-h-sm); height: var(--ctl-h-sm); padding: 2px 9px; }
@@ -520,6 +522,104 @@
         border-radius: 5px; border: 2px solid var(--bg);
     }
     ::-webkit-scrollbar-thumb:hover { background: color-mix(in oklab, var(--line) 40%, var(--txt)); }
+
+    /* ---------- polish pass: states, rhythm, motion ---------- */
+    ::selection { background: color-mix(in oklab, var(--accent) 32%, transparent); color: #fff; }
+
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    button.icon { min-width: 32px; }
+    button.selected { background: var(--accent-soft); }
+
+    input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
+    input:disabled, select:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
+    input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible {
+        outline: 2px solid color-mix(in oklab, var(--accent) 60%, transparent);
+        outline-offset: 1px;
+    }
+
+    /* tabs: a touch more presence without touching the palette */
+    #tabs button { transition: color .15s ease, background .15s ease; }
+    #tabs button.active { background: linear-gradient(to bottom, transparent, var(--accent-soft)); }
+    #adv-strip button.active {
+        box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 22%, transparent);
+    }
+
+    /* cards respond to the pointer; selection reads at a glance */
+    .trace-card, .math-card, .ws-section, .layer-chip {
+        transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
+    }
+    .trace-card:hover, .math-card:hover, .ws-section:hover {
+        border-color: color-mix(in oklab, var(--line) 45%, var(--txt));
+    }
+    .trace-card { box-shadow: 0 1px 0 rgba(255,255,255,.02); }
+    .layer-chip.selected { box-shadow: inset 2px 0 0 var(--accent); }
+
+    /* sliders: bigger thumb while engaging */
+    input[type="range"]::-webkit-slider-thumb { transition: transform .12s ease, box-shadow .12s ease; }
+    input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.15); }
+    input[type="range"]:active::-webkit-slider-thumb {
+        transform: scale(1.25);
+        box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 22%, transparent);
+    }
+
+    /* expression fields share the focus/error language of plain inputs */
+    .expr-wrap textarea { transition: box-shadow .15s ease, border-color .15s ease; }
+    .expr-wrap:focus-within .expr-hl { border-color: var(--accent-line); }
+    .expr-wrap:focus-within textarea { box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 18%, transparent); }
+
+    /* autocomplete reads as a floating surface */
+    .ac-menu {
+        backdrop-filter: blur(8px);
+        background: color-mix(in oklab, var(--panel) 92%, transparent);
+        animation: pop-in .1s ease;
+        padding: 3px;
+    }
+    .ac-item { border-radius: 4px; }
+    .ac-item.active { box-shadow: inset 2px 0 0 var(--accent); }
+
+    /* status bar gets a state dot (the ::before is not part of textContent) */
+    #statusbar { display: flex; gap: 8px; align-items: flex-start; }
+    #statusbar::before {
+        content: ""; flex: none; width: 7px; height: 7px; margin-top: 5px;
+        border-radius: 50%; background: var(--dim);
+    }
+    #statusbar.ok::before { background: var(--accent); }
+    #statusbar.warn::before { background: var(--warn); }
+    #statusbar.err::before { background: var(--err); }
+
+    /* empty states feel intentional rather than unfinished */
+    .math-empty, .ws-empty {
+        background: repeating-linear-gradient(-45deg, transparent 0 10px, rgba(255,255,255,.012) 10px 20px);
+        line-height: 1.6;
+    }
+
+    /* modal entrance */
+    #type-picker { animation: fade-in .12s ease; }
+    #type-picker .tp-card { animation: pop-in .14s ease; }
+    @keyframes fade-in { from { opacity: 0 } }
+    @keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(.99) } }
+
+    /* mobile ergonomics */
+    @media (max-width: 600px) {
+        #topbar { gap: 6px; padding: 6px 8px; flex-wrap: wrap; }
+        #topbar .logo { font-size: 12px; }
+        #topbar input#f-name { flex: 1 1 110px; }
+        #preview-section { height: 34vh; min-height: 180px; }
+        .tabpane { padding: 10px; }
+        .knob > label { width: 64px; }
+        .knob .knum { width: 56px; }
+        button { min-height: 34px; }
+        #transport { gap: 4px; padding: 5px 6px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+            animation-duration: .01ms !important;
+            animation-iteration-count: 1 !important;
+            transition-duration: .01ms !important;
+        }
+    }
 </style>
 </head>
 <body>
@@ -547,10 +647,10 @@
 <div id="preview-section">
     <div id="shell"><canvas id="preview-canvas"></canvas><div id="inspector"></div><div id="scope-overlay" aria-hidden="true"></div></div>
     <div id="transport">
-        <button id="btn-play" class="icon" style="margin:0">&#9654;</button>
-        <button id="btn-restart" class="secondary icon" title="Restart (scrub to 0)">&#8635;</button>
-        <button id="btn-step-back" class="secondary icon" title="Step back one frame">&#8249;</button>
-        <input id="scrubber" type="range" min="0" max="8" step="0.05" value="0">
+        <button id="btn-play" class="icon" style="margin:0" title="Play / pause" aria-label="Play or pause">&#9654;</button>
+        <button id="btn-restart" class="secondary icon" title="Restart (scrub to 0)" aria-label="Restart">&#8635;</button>
+        <button id="btn-step-back" class="secondary icon" title="Step back one frame" aria-label="Step back one frame">&#8249;</button>
+        <input id="scrubber" type="range" min="0" max="8" step="0.05" value="0" aria-label="Timeline position">
         <button id="btn-step-fwd" class="secondary icon" title="Step forward one frame">&#8250;</button>
         <select id="f-speed" title="Playback speed" style="width:auto;min-height:0;padding:4px 6px;margin-top:0;">
             <option value="0.25">0.25&times;</option>
@@ -596,8 +696,8 @@
                 <button id="btn-add-layer">+ Add layer</button>
                 <button id="btn-dup-layer" class="secondary">Duplicate</button>
                 <button id="btn-del-layer" class="danger">Delete</button>
-                <button id="btn-up" class="secondary icon">&#8593;</button>
-                <button id="btn-down" class="secondary icon">&#8595;</button>
+                <button id="btn-up" class="secondary icon" title="Move layer up" aria-label="Move layer up">&#8593;</button>
+                <button id="btn-down" class="secondary icon" title="Move layer down" aria-label="Move layer down">&#8595;</button>
             </div>
 
             <div id="layer-editor"></div>
@@ -726,7 +826,7 @@
         </div><!-- /.tabpane[data-pane=advanced] -->
     </div>
 
-    <div id="statusbar">booting…</div>
+    <div id="statusbar" role="status" aria-live="polite">booting…</div>
 </div>
 
 <script src="../src/gifuct.js"></script>
@@ -734,9 +834,7 @@
 <script src="../src/color-popover.js"></script>
 <script src="../src/engine/util.js"></script>
 <script src="../src/engine/config.js"></script>
-<script src="../src/engine/frame-buffer.js"></script>
 <script src="../src/engine/diamond-pentile-geometry.js"></script>
-<script src="../src/engine/amoled-renderer.js"></script>
 <script src="../src/engine/amoled-gpu-renderer.js"></script>
 <script src="../src/media-loader.js"></script>
 <script type="module" src="./studio.js"></script>

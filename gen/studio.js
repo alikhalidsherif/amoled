@@ -33,6 +33,79 @@ function setStatus(text, cls) {
     statusEl.className = cls || "";
 }
 
+// ------------------------------------------------------------------
+// Shared field conventions (delegated: rows are re-rendered constantly)
+//   Enter  → commit (blur)
+//   Escape → revert to the value the field had when focused, then blur
+//   number → clamp to declared min/max on commit
+//   wheel over a focused number field → blur instead of silently editing
+// ------------------------------------------------------------------
+const fieldSnapshot = new WeakMap();
+
+document.addEventListener("focusin", e => {
+    const el = e.target;
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        fieldSnapshot.set(el, el.value);
+    }
+});
+
+document.addEventListener("keydown", e => {
+    const el = e.target;
+    if (!(el instanceof HTMLInputElement)) return;
+    if (e.key === "Enter" && el.type !== "range" && el.type !== "checkbox") {
+        e.preventDefault();
+        el.blur();
+        return;
+    }
+    if (e.key === "Escape") {
+        const prev = fieldSnapshot.get(el);
+        if (typeof prev === "string" && prev !== el.value) {
+            el.value = prev;
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        el.blur();
+    }
+});
+
+document.addEventListener("change", e => {
+    const el = e.target;
+    if (!(el instanceof HTMLInputElement) || el.type !== "number") return;
+    const n = Number(el.value);
+    if (!Number.isFinite(n)) return;
+    const min = el.min === "" ? -Infinity : Number(el.min);
+    const max = el.max === "" ? Infinity : Number(el.max);
+    const clamped = Math.min(Math.max(n, min), max);
+    if (clamped !== n) {
+        el.value = String(clamped);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+});
+
+document.addEventListener("wheel", e => {
+    const el = e.target;
+    if (el instanceof HTMLInputElement && el.type === "number" &&
+        document.activeElement === el) {
+        el.blur();
+    }
+}, { passive: true });
+
+// Source editor: Tab indents (two spaces), Shift+Tab outdents the selected
+// lines, instead of moving focus out of the editor mid-edit.
+sourceEl.addEventListener("keydown", e => {
+    if (e.key !== "Tab") return;
+    e.preventDefault();
+    const { selectionStart: start, selectionEnd: end, value } = sourceEl;
+    if (!e.shiftKey) {
+        sourceEl.setRangeText("  ", start, end, "end");
+    } else {
+        const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+        const segment = value.slice(lineStart, end);
+        sourceEl.setRangeText(segment.replace(/^ {1,2}/gm, ""), lineStart, end, "preserve");
+    }
+    sourceEl.dispatchEvent(new Event("input"));
+});
+
 window.__gsim = null;
 window.__gplayerRef = () => player;
 window.__gworking = () => workingRaw;
@@ -140,7 +213,17 @@ function highlightExpr(src, extraVars) {
  * (p, frequency, sweepSpeed, phaseOffset; no y/v) and the range hint expects
  * a normalized signal, not 0..1 brightness.
  */
+let acMenuSeq = 0;
+
 function attachExprEditor(textarea, opts = {}) {
+    // Code-ish field: no autocorrect/capitalization, no spell squiggles.
+    textarea.setAttribute("spellcheck", "false");
+    textarea.setAttribute("autocorrect", "off");
+    textarea.setAttribute("autocapitalize", "off");
+    textarea.setAttribute("autocomplete", "off");
+    textarea.setAttribute("aria-autocomplete", "list");
+    textarea.setAttribute("aria-expanded", "false");
+
     // Highlight layer under a transparent-text textarea.
     const wrap = document.createElement("div");
     wrap.className = "expr-wrap";
@@ -250,8 +333,12 @@ function attachExprEditor(textarea, opts = {}) {
     let acItems = [];
     let acActive = 0;
 
+    const acMenuId = "ac-menu-" + (++acMenuSeq);
+
     function closeAc() {
         if (acMenu) { acMenu.remove(); acMenu = null; acItems = []; }
+        textarea.setAttribute("aria-expanded", "false");
+        textarea.removeAttribute("aria-activedescendant");
     }
 
     function currentWord() {
@@ -273,7 +360,10 @@ function attachExprEditor(textarea, opts = {}) {
         if (!acMenu) {
             acMenu = document.createElement("div");
             acMenu.className = "ac-menu";
+            acMenu.id = acMenuId;
+            acMenu.setAttribute("role", "listbox");
             wrap.appendChild(acMenu);
+            textarea.setAttribute("aria-controls", acMenuId);
             for (const evName of ["mousedown"]) {
                 acMenu.addEventListener(evName, e => e.preventDefault());
             }
@@ -282,6 +372,7 @@ function attachExprEditor(textarea, opts = {}) {
                 if (item) acceptAc(acItems[Number(item.dataset.idx)]);
             });
         }
+        textarea.setAttribute("aria-expanded", "true");
         renderAc();
     }
 
@@ -289,9 +380,11 @@ function attachExprEditor(textarea, opts = {}) {
         if (!acMenu) return;
         acMenu.innerHTML = acItems
             .map((v, i) =>
-                `<div class="ac-item${i === acActive ? " active" : ""}" data-idx="${i}">` +
+                `<div class="ac-item${i === acActive ? " active" : ""}" data-idx="${i}"` +
+                ` id="${acMenuId}-${i}" role="option" aria-selected="${i === acActive}">` +
                 `${escapeHtml(v.name)}<span class="ac-meta">${v.meta}</span></div>`)
             .join("");
+        textarea.setAttribute("aria-activedescendant", `${acMenuId}-${acActive}`);
     }
 
     function acceptAc(item) {
@@ -319,10 +412,42 @@ function attachExprEditor(textarea, opts = {}) {
     });
     textarea.addEventListener("blur", () => setTimeout(closeAc, 120));
 
-    textarea.addEventListener("input", () => { refreshHighlight(); validate(); openAc(); });
+    // Commit/revert conventions of a one-line code field:
+    // Enter commits, Shift+Enter inserts a newline, Escape reverts the edit.
+    let valueOnFocus = textarea.value;
+    textarea.addEventListener("focus", () => { valueOnFocus = textarea.value; });
+    textarea.addEventListener("keydown", e => {
+        if (e.defaultPrevented) return;      // autocomplete already handled it
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            textarea.blur();
+        } else if (e.key === "Escape") {
+            if (textarea.value !== valueOnFocus) {
+                textarea.value = valueOnFocus;
+                refreshHighlight();
+                validate();
+                textarea.dispatchEvent(new Event("input", { bubbles: false }));
+            }
+            textarea.blur();
+            e.preventDefault();
+        }
+    });
+
+    // Grow with the content instead of scrolling internally: a scrolled
+    // textarea would desync from the highlight layer (and thus the caret).
+    function autosize() {
+        const MAX = 240;
+        textarea.style.height = "auto";
+        const sh = textarea.scrollHeight;
+        textarea.style.height = Math.min(MAX, Math.max(32, sh)) + "px";
+        textarea.style.overflowY = sh > MAX ? "auto" : "hidden";
+    }
+
+    textarea.addEventListener("input", () => { refreshHighlight(); validate(); openAc(); autosize(); });
     textarea.addEventListener("scroll", () => { hl.scrollTop = textarea.scrollTop; });
     refreshHighlight();
     validate();
+    autosize();
 }
 
 // ------------------------------------------------------------------
@@ -1187,12 +1312,26 @@ function updateTLabel() {
     $("t-label").textContent = `${t.toFixed(1)}s`;
     if (!scrubbing) $("scrubber").value = String(Math.min(t, Math.max(1, dur)));
 }
-setInterval(updateTLabel, 250);
+// Transport label ticks only while something is moving; a paused studio
+// should not wake up 4×/s to rewrite the same text.
+let tLabelTimer = 0;
+function startTLabelTimer() {
+    if (tLabelTimer) return;
+    tLabelTimer = setInterval(updateTLabel, 250);
+}
+function stopTLabelTimer() {
+    if (tLabelTimer) { clearInterval(tLabelTimer); tLabelTimer = 0; }
+}
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopTLabelTimer();
+    else if (playing) startTLabelTimer();
+});
 
 $("btn-play").addEventListener("click", () => {
     if (!player) return;
     playing = !playing;
-    if (playing) player.play(); else player.pause();
+    if (playing) { player.play(); startTLabelTimer(); }
+    else { player.pause(); stopTLabelTimer(); updateTLabel(); }
     $("btn-play").innerHTML = playing ? "&#10074;&#10074;" : "&#9654;";
 });
 $("scrubber").addEventListener("pointerdown", () => { scrubbing = true; });
@@ -1233,33 +1372,91 @@ const TYPE_DESCRIPTIONS = {
 function openTypePicker(onPick) {
     const existing = document.getElementById("type-picker");
     if (existing) existing.remove();
+
+    const returnFocus = document.activeElement;
     const overlay = document.createElement("div");
     overlay.id = "type-picker";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", "Add a layer");
+
     const card = document.createElement("div");
     card.className = "tp-card";
+
+    function close() {
+        overlay.remove();
+        document.removeEventListener("keydown", onKey, true);
+        if (returnFocus && returnFocus.focus) returnFocus.focus();
+    }
+    function onKey(e) {
+        if (e.key === "Escape") { e.preventDefault(); close(); return; }
+        if (e.key !== "Tab") return;
+        const focusables = [...overlay.querySelectorAll("button")];
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault(); last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault(); first.focus();
+        }
+    }
+
     card.innerHTML = `<h2>Add a layer</h2>`;
     for (const t of SCENE_TYPES) {
         const btn = document.createElement("button");
         btn.className = "tp-btn";
         btn.innerHTML = `<b>${t}</b><span class="tp-desc">${TYPE_DESCRIPTIONS[t] || ""}</span>`;
-        btn.addEventListener("click", () => { overlay.remove(); onPick(t); });
+        btn.addEventListener("click", () => { close(); onPick(t); });
         card.appendChild(btn);
     }
     const cancel = document.createElement("button");
     cancel.className = "secondary tp-cancel";
     cancel.textContent = "Cancel";
-    cancel.addEventListener("click", () => overlay.remove());
+    cancel.addEventListener("click", close);
     card.appendChild(cancel);
+
     overlay.appendChild(card);
+    overlay.addEventListener("mousedown", e => { if (e.target === overlay) close(); });
+    document.addEventListener("keydown", onKey, true);
     document.body.appendChild(overlay);
+    requestAnimationFrame(() => {
+        const first = card.querySelector(".tp-btn");
+        if (first) first.focus();
+    });
 }
 
 // ------------------------------------------------------------------
 // Tabs — Traces is the primary workspace; everything technical lives in
 // Advanced (which hosts the old Math/Layers/Design/Source panes).
 // ------------------------------------------------------------------
-document.querySelectorAll("#tabs button").forEach(btn => {
+const tabButtons = [...document.querySelectorAll("#tabs button")];
+const tabPanes = [...document.querySelectorAll("#tab-content > .tabpane")];
+$("tabs").setAttribute("role", "tablist");
+tabButtons.forEach(btn => {
+    btn.id = btn.id || "tab-" + btn.dataset.tab;
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-controls", "pane-" + btn.dataset.tab);
+    btn.setAttribute("aria-selected", btn.classList.contains("active") ? "true" : "false");
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+});
+tabPanes.forEach(p => {
+    p.id = p.id || "pane-" + p.dataset.pane;
+    p.setAttribute("role", "tabpanel");
+    p.setAttribute("aria-labelledby", "tab-" + p.dataset.pane);
+});
+$("tabs").addEventListener("keydown", e => {
+    const idx = tabButtons.indexOf(document.activeElement);
+    if (idx < 0) return;
+    let next = null;
+    if (e.key === "ArrowRight") next = (idx + 1) % tabButtons.length;
+    else if (e.key === "ArrowLeft") next = (idx - 1 + tabButtons.length) % tabButtons.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabButtons.length - 1;
+    if (next === null) return;
+    e.preventDefault();
+    tabButtons[next].focus();
+    tabButtons[next].click();
 });
 function switchTab(name) {
     // Legacy targets (math/layers/design/source) now live inside Advanced.
@@ -1268,8 +1465,11 @@ function switchTab(name) {
         switchAdvTab(name);
         return;
     }
-    document.querySelectorAll("#tabs button").forEach(b =>
-        b.classList.toggle("active", b.dataset.tab === name));
+    tabButtons.forEach(b => {
+        const on = b.dataset.tab === name;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", on ? "true" : "false");
+    });
     document.querySelectorAll("#tab-content > .tabpane").forEach(p =>
         p.classList.toggle("active", p.dataset.pane === name));
     if (name === "traces") renderTraceWorkspace();
@@ -1279,14 +1479,41 @@ function switchTab(name) {
     if (name === "advanced") renderMathSheet();
 }
 // Advanced sub-tabs (the old top-level tabs, one level down).
-document.querySelectorAll("#adv-strip button").forEach(btn => {
+const advButtons = [...document.querySelectorAll("#adv-strip button")];
+const advPanes = [...document.querySelectorAll("#advanced-shell .tabpane")];
+$("adv-strip").setAttribute("role", "tablist");
+advButtons.forEach(btn => {
+    btn.id = btn.id || "advtab-" + btn.dataset.atab;
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-controls", "advpane-" + btn.dataset.atab);
+    btn.setAttribute("aria-selected", btn.classList.contains("active") ? "true" : "false");
     btn.addEventListener("click", () => switchAdvTab(btn.dataset.atab));
 });
+advPanes.forEach(p => {
+    p.id = "advpane-" + p.dataset.pane;
+    p.setAttribute("role", "tabpanel");
+    p.setAttribute("aria-labelledby", "advtab-" + p.dataset.pane);
+});
+$("adv-strip").addEventListener("keydown", e => {
+    const idx = advButtons.indexOf(document.activeElement);
+    if (idx < 0) return;
+    let next = null;
+    if (e.key === "ArrowRight") next = (idx + 1) % advButtons.length;
+    else if (e.key === "ArrowLeft") next = (idx - 1 + advButtons.length) % advButtons.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = advButtons.length - 1;
+    if (next === null) return;
+    e.preventDefault();
+    advButtons[next].focus();
+    advButtons[next].click();
+});
 function switchAdvTab(name) {
-    document.querySelectorAll("#adv-strip button").forEach(b =>
-        b.classList.toggle("active", b.dataset.atab === name));
-    document.querySelectorAll("#advanced-shell .tabpane").forEach(p =>
-        p.classList.toggle("active", p.dataset.pane === name));
+    advButtons.forEach(b => {
+        const on = b.dataset.atab === name;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    advPanes.forEach(p => p.classList.toggle("active", p.dataset.pane === name));
     if (name === "math") renderMathSheet();
 }
 
@@ -1881,6 +2108,7 @@ function stepFrame(dir) {
     if (!player) return;
     player.pause();
     playing = false;
+    stopTLabelTimer();
     $("btn-play").innerHTML = "&#9654;";
     const fps = player.runtime?.definitionRef?.quality?.fps || 30;
     player.scrub(Math.max(0, player.getTime() + dir / fps));
@@ -2786,6 +3014,7 @@ $("banner-dismiss")?.addEventListener?.("click", () => {
     initPresets();
     loadToPlayer().then(() => {
         playing = true;
+        startTLabelTimer();
         $("btn-play").innerHTML = "&#10074;&#10074;";
         if (player) player.play();
     });
