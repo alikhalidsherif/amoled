@@ -608,17 +608,7 @@
             }
         }
 
-        /**
-         * Suspend resize work while the host is running a continuous layout
-         * drag (e.g. the studio's preview/editor split). The host calls
-         * resize() once when the drag ends.
-         */
-        setResizePaused(paused) {
-            this._resizePaused = Boolean(paused);
-        }
-
         resize() {
-            if (this._resizePaused) return;
             const rect = this.container.getBoundingClientRect();
             const cssWidth = Math.max(1, Math.floor(rect.width));
             const cssHeight = Math.max(1, Math.floor(rect.height));
@@ -725,7 +715,8 @@
                 return;
             }
             this.renderQueued = true;
-            global.requestAnimationFrame(() => {
+            this._renderRaf = global.requestAnimationFrame(() => {
+                this._renderRaf = 0;
                 this.renderQueued = false;
                 try {
                     this.render();
@@ -733,6 +724,20 @@
                     console.error("[amoled-gpu] render failed:", err);
                 }
             });
+        }
+
+        /**
+         * Cancel a queued render and paint synchronously. Used by hosts that
+         * resize in a burst (live split drag) to avoid a cleared-canvas frame
+         * between resize and paint.
+         */
+        renderNow() {
+            if (this._renderRaf) {
+                global.cancelAnimationFrame(this._renderRaf);
+                this._renderRaf = 0;
+            }
+            this.renderQueued = false;
+            this.render();
         }
 
         _computeBlurWeights(radiusPx) {

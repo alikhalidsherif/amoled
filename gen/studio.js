@@ -2877,33 +2877,36 @@ function applyDisplayAspect() {
     if (!divider) return;
     const saved = parseFloat(localStorage.getItem(PREVIEW_W_KEY));
     applyPreviewWidth(Number.isFinite(saved) ? saved : PREVIEW_W_DEFAULT);
-    const canvas = $("preview-canvas");
-    const fitBox = $("display-fit");
     let dragging = false, dragStartX = 0, startW = 0;
-    let pendingW = null, rafId = 0;
-    let frozen = null;   // canvas size at pointerdown
+    let pendingW = null, rafId = 0, lastApply = 0;
 
-    // Uniformly fit the frozen frame inside the changing pane: letterbox,
-    // never stretch and never crop, so the visible aspect stays constant
-    // until the real resize on release.
-    function fitFrozenCanvas() {
-        if (!frozen || !canvas || !fitBox) return;
-        const sr = fitBox.getBoundingClientRect();
-        const scale = Math.min(1, sr.width / frozen.w, sr.height / frozen.h);
-        const w = Math.max(1, frozen.w * scale);
-        const h = Math.max(1, frozen.h * scale);
-        canvas.style.width = w + "px";
-        canvas.style.height = h + "px";
-        canvas.style.marginLeft = Math.max(0, (sr.width - w) / 2) + "px";
-        canvas.style.marginTop = Math.max(0, (sr.height - h) / 2) + "px";
+    // Push the pending width into the layout and, when the viewport actually
+    // changed, resize + paint in the same task: no cleared or stretched frame
+    // is ever shown.
+    function applyWidthNow() {
+        applyPreviewWidth((pendingW / document.body.clientWidth) * 100);
+        pendingW = null;
+        if (!sim) return;
+        const s0 = sim.getStats ? sim.getStats() : null;
+        if (sim.resize) sim.resize();
+        const s1 = sim.getStats ? sim.getStats() : null;
+        const changed = s0 && s1 &&
+            (s0.viewportWidth !== s1.viewportWidth || s0.viewportHeight !== s1.viewportHeight);
+        if (changed && sim.renderNow) sim.renderNow();
     }
 
     function flushWidth() {
         rafId = 0;
         if (pendingW === null) return;
-        applyPreviewWidth((pendingW / document.body.clientWidth) * 100);
-        pendingW = null;
-        fitFrozenCanvas();
+        // Rebuilding the lattice and its render targets is fine a few times
+        // per drag, not 60: cap live resizes at ~20 Hz. The final size always
+        // lands on release.
+        if (performance.now() - lastApply < 50) {
+            rafId = requestAnimationFrame(flushWidth);
+            return;
+        }
+        lastApply = performance.now();
+        applyWidthNow();
     }
 
     divider.addEventListener("pointerdown", e => {
@@ -2911,23 +2914,13 @@ function applyDisplayAspect() {
         dragging = true;
         dragStartX = e.clientX;
         startW = $("preview-section").getBoundingClientRect().width;
+        lastApply = 0;   // apply the first move immediately
         divider.setPointerCapture(e.pointerId);
         document.body.classList.add("col-resizing");
-        // Hold the rendered frame still while the split moves: resizing the
-        // PenTile viewport on every pointermove squashed the preview and
-        // rebuilt the lattice dozens of times per second. The canvas keeps
-        // its current size (clipped or letterboxed) and resizes once on
-        // release.
-        if (canvas) {
-            const r = canvas.getBoundingClientRect();
-            frozen = { w: r.width, h: r.height };
-        }
-        if (sim && sim.setResizePaused) sim.setResizePaused(true);
     });
     divider.addEventListener("pointermove", e => {
         if (!dragging) return;
         pendingW = clampPreviewWidth(startW + (e.clientX - dragStartX));
-        // One layout update per frame; the renderer is paused anyway.
         if (!rafId) rafId = requestAnimationFrame(flushWidth);
     });
     const endDrag = () => {
@@ -2939,18 +2932,11 @@ function applyDisplayAspect() {
             applyPreviewWidth((pendingW / document.body.clientWidth) * 100);
             pendingW = null;
         }
-        frozen = null;
-        if (canvas) {
-            canvas.style.width = "";
-            canvas.style.height = "";
-            canvas.style.marginLeft = "";
-            canvas.style.marginTop = "";
-        }
-        if (sim && sim.setResizePaused) {
-            sim.setResizePaused(false);
-            // The fixed-aspect box depends on the new pane width.
-            applyDisplayAspect();
+        // The fixed-aspect box depends on the final pane width.
+        applyDisplayAspect();
+        if (sim && sim.resize) {
             sim.resize();
+            if (sim.renderNow) sim.renderNow();
         }
         const pv = $("preview-section").getBoundingClientRect().width;
         localStorage.setItem(PREVIEW_W_KEY, String((pv / document.body.clientWidth) * 100));
