@@ -36,7 +36,7 @@ node tests/browser/layers.mjs      # layers overhaul: top-first list, arrows, sc
                                    # layer → Traces routing, blend default,
                                    # AI copy/paste round-trip
 node tests/browser/trace-color.mjs # color popover, color != channel semantics
-node tests/browser/landing.mjs     # landing hero, butterflies, accent drift,
+node tests/browser/landing.mjs     # landing hero, attract field, accent drift,
                                    # reduced-motion static frame
 ```
 

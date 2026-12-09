@@ -1038,9 +1038,17 @@ function sceneEnv(definition, t, w, h, seed) {
  * @param {Uint8ClampedArray} [out] - reusable output buffer.
  * @returns {Uint8ClampedArray} packed RGB, length w*h*3.
  */
+// Reusable compositor workspace: composite scenes otherwise allocate a
+// Float32Array + Uint8ClampedArray of w*h*3 on every frame.
+let compositeWs = null;
+
 export function rasterize(definition, t, size, assets, out) {
     if (definition.scene.type === "composite") {
-        return compositeLayers(definition.scene.layers, definition, t, size, assets, out);
+        const n = (size.width | 0) * (size.height | 0) * 3;
+        if (!compositeWs || compositeWs.f32.length !== n) {
+            compositeWs = { f32: new Float32Array(n), tmp: new Uint8ClampedArray(n) };
+        }
+        return compositeLayers(definition.scene.layers, definition, t, size, assets, out, compositeWs);
     }
     return rasterizeScene(definition.scene, definition, t, size, assets, out);
 }

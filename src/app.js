@@ -1,5 +1,4 @@
 import { createQualityGovernor } from "./player/quality.js";
-import AMOLEDPlayer from "./player/amoplayer.js";
 
 {
     const AMOLED = window.AMOLED || (window.AMOLED = {});
@@ -113,6 +112,11 @@ import AMOLEDPlayer from "./player/amoplayer.js";
 
     let currentMode = "test-pattern";
 
+    // Media loads are async; without this token a slow default-GIF fetch can
+    // resolve AFTER the user cleared or replaced it and silently take over
+    // the renderer. Every load entry point claims a new generation.
+    let mediaLoadSeq = 0;
+
     function testRender() {
         currentMode = "test-pattern";
         const w = ENGINE_CONFIG.defaultFrameWidth;
@@ -124,7 +128,9 @@ import AMOLEDPlayer from "./player/amoplayer.js";
 
     function loadDefaultImage() {
         const src = getDefaultImage();
+        const seq = ++mediaLoadSeq;
         loader.load(src).then(function () {
+            if (seq !== mediaLoadSeq) return;
             currentMode = "media";
             const stats = sim.getStats();
             const frameW = stats.gridCols;
@@ -226,7 +232,9 @@ import AMOLEDPlayer from "./player/amoplayer.js";
         ui.uploadStatus.style.color = "var(--faint)";
 
         try {
+            const seq = ++mediaLoadSeq;
             await loader.load(file);
+            if (seq !== mediaLoadSeq) return;
             currentMode = "media";
 
             // For animated content, use a coarser pitch so rendering stays fast.
@@ -269,7 +277,9 @@ import AMOLEDPlayer from "./player/amoplayer.js";
         ui.uploadStatus.style.color = "var(--faint)";
 
         try {
+            const seq = ++mediaLoadSeq;
             await loader.load(url);
+            if (seq !== mediaLoadSeq) return;
             currentMode = "media";
 
             // The user's scale choice is respected as-is; the adaptive
@@ -304,7 +314,8 @@ import AMOLEDPlayer from "./player/amoplayer.js";
     }
 
     function clearMedia() {
-        loader.stop();
+        mediaLoadSeq++;              // abort any in-flight media load
+        loader.release();
         currentMode = "test-pattern";
         if (ui.mediaInfo) ui.mediaInfo.style.display = "none";
         // Restore normal pixel scale
@@ -539,18 +550,25 @@ import AMOLEDPlayer from "./player/amoplayer.js";
     let sceneParam = new URLSearchParams(location.search).get("scene");
     if (sceneParam && !/^([a-z]+:)?\//i.test(sceneParam)) sceneParam = "/" + sceneParam;
     if (sceneParam) {
-        const player = new AMOLEDPlayer({
-            renderer: sim,
-            events: {
-                onerror: function (err) {
-                    console.error("[amoled-player]", err);
-                    const el = document.getElementById("sim-status");
-                    if (el) el.textContent = "scene error: " + err.message;
+        // The scene/player subsystem is only needed when a scene is actually
+        // requested; importing it lazily keeps ~186 KB off the default visit.
+        import("./player/amoplayer.js").then(function (mod) {
+            const AMOLEDPlayer = mod.default;
+            const player = new AMOLEDPlayer({
+                renderer: sim,
+                events: {
+                    onerror: function (err) {
+                        console.error("[amoled-player]", err);
+                        const el = document.getElementById("sim-status");
+                        if (el) el.textContent = "scene error: " + err.message;
+                    }
                 }
-            }
+            });
+            window.__player = player;
+            player.load(sceneParam).then(function () { return player.play(); });
+        }).catch(function (err) {
+            console.error("[amoled] player failed to load:", err);
         });
-        window.__player = player;
-        player.load(sceneParam).then(function () { return player.play(); });
         updateStatus("scene:" + sceneParam);
     } else {
         init();

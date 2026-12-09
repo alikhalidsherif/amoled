@@ -27,7 +27,7 @@ Built for display enthusiasts who want to see and manipulate actual subpixel str
 - **Canvas 2D fallback** — automatic when WebGL2 is unavailable
 - **Aspect-ratio preservation** — letterbox/pillarbox black padding for non-matching sources
 - **Auto-density scaling** — adapts to any screen size while keeping subpixels visible
-- **Landing page** — "Your Display, Magnified." hero over a live butterfly attract animation (scalloped wings, antennae, iridescent gradients), device-tier pitch, `prefers-reduced-motion` aware, with a scroll-in "About & mechanics" tray of crawlable subpixel documentation
+- **Landing page** — "Your Display, Magnified." hero over a live flowing-color attract field (domain-warped noise through a hue ramp), device-tier pitch and detail, `prefers-reduced-motion` aware, with a scroll-in "About & mechanics" tray of crawlable subpixel documentation
 - **Randomized accent** — the hue cycles the full wheel in 120s starting from a
   fresh random color on every page load; reduced motion falls back to static blue
 - **SEO & social** — per-page meta + JSON-LD (incl. FAQPage on `/` and `/guide/`),
@@ -262,7 +262,7 @@ AMOLED.DEFAULT_ENGINE_CONFIG = {
     greenSigma: 0.35,
     blueSigma: 0.65,
     supersample: 1,          // Internal resolution multiplier (1-4)
-    maxInternalPixels: 33554432,  // Emission-pass fragment budget
+    maxInternalPixels: 8388608,   // Emission-pass fragment budget
     bloomThreshold: 0.45,    // Bloom onset as fraction of peak luminance
     bloomPower: 2.0,         // Bloom falloff exponent
     bloomRadius: 16,         // Bloom blur radius (device px)
@@ -291,7 +291,9 @@ src/
 ├── scene/                      .amo parser, rasterizer, compositor, expressions
 ├── media-loader.js             GIF/image/video decoder
 ├── patterns.js                 Built-in test pattern
-├── attract.js                  Landing butterfly attract animation
+├── attract.js                  Landing flowing-color attract field
+├── attract-wasm.js             Optional WASM kernel loader (JS fallback)
+├── attract.wasm                Compiled attract kernel (tools/wasm)
 ├── landing.js                  Landing boot (ES module)
 ├── hue-drift.js                Stepped accent-hue rotation, random start per load (theme.css)
 ├── color-popover.js            Studio color-picker component

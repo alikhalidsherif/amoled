@@ -46,16 +46,6 @@ export function compileSlot(spec) {
     return { kind: "expr", eval: compileRuntimeExpr(String(spec)) };
 }
 
-/** True when the slot spec is an expression string referencing t/frame. */
-export function slotIsDynamic(spec) {
-    return typeof spec === "string" && expressionReferencesTime(spec);
-}
-
-/** True when the spec is an expression string at all (vs literal). */
-export function slotIsExpression(spec) {
-    return typeof spec === "string";
-}
-
 const slotCache = new WeakMap(); // owner -> Map(key -> compiled slot)
 
 /**
@@ -292,15 +282,6 @@ export function expressionReferencesSpace(source) {
 }
 
 const SPACE_IDENTS = new Set(["x", "y", "u", "v"]);
-
-/** Any collected expression referencing space? */
-export function treeReferencesSpace(root) {
-    const exprs = collectExpressions(root);
-    for (const e of exprs) {
-        if (expressionReferencesSpace(e.source)) return true;
-    }
-    return false;
-}
 
 function astHasIdent(node, names) {
     if (!node || typeof node !== "object") return false;

@@ -34,6 +34,22 @@ export function createRuntime({ renderer }) {
     // requests. Keys: logicalWidth, logicalHeight, fps (all optional).
     let qualityOverride = null;
 
+    // ---- Off-main-thread CPU rasterization ----------------------------
+    // One request in flight at a time; newer ticks supersede older ones.
+    // Any worker failure falls back to the synchronous main-thread path.
+    const workerSupported =
+        typeof Worker === "function" &&
+        typeof location !== "undefined" &&
+        location.protocol !== "file:";
+    let rasterWorker = null;
+    let rasterWorkerBroken = !workerSupported;
+    let rasterWorkerEnabled = true;
+    let workerScene = null;       // definition the worker currently holds
+    let rasterSeq = 0;            // latest requested frame id
+    let rasterInFlight = false;
+    let rasterPending = false;    // a newer frame was requested meanwhile
+    let lastRasterT = 0;
+
     const listeners = { frame: [], error: [] };
 
     function emit(kind, payload) {
@@ -81,6 +97,7 @@ export function createRuntime({ renderer }) {
         return Boolean(mediaDecoder);
     }
 
+    /** @returns {"sync"|"async"} whether the frame is already pushed. */
     function pushCurrentFrame() {
         if (frameProvider) {
             const canvas = frameProvider(sceneTime, logicalW, logicalH);
@@ -89,10 +106,9 @@ export function createRuntime({ renderer }) {
             } else {
                 // Provider gave up (GPU init failure): fall back to CPU for
                 // this and subsequent frames.
-                workspace = rasterizeCurrent();
-                renderer.loadFrameBuffer(logicalW, logicalH, workspace);
+                syncRaster();
             }
-            return;
+            return "sync";
         }
         if (isMediaScene()) {
             mediaDecoder.advance();
@@ -100,8 +116,127 @@ export function createRuntime({ renderer }) {
             if (frame && frame.data && frame.width === logicalW && frame.height === logicalH) {
                 renderer.loadFrameBuffer(frame.width, frame.height, frame.data);
             }
+            return "sync";
+        }
+        // Static scenes render exactly once and must be on screen
+        // immediately; a single frame is not worth a worker round trip.
+        if (definition.isStatic) {
+            syncRaster();
+            return "sync";
+        }
+        if (canRasterInWorker()) {
+            ensureRasterWorker();
+        }
+        if (rasterWorker) {
+            if (rasterInFlight) {
+                rasterPending = true;
+                rasterSeq++;      // invalidate the in-flight (now stale) frame
+                return "async";
+            }
+            sendRaster();
+            return "async";
+        }
+        syncRaster();
+        return "sync";
+    }
+
+    // ---- worker plumbing ---------------------------------------------
+    const MEDIA_SCENE_TYPES = ["image", "gif", "video"];
+
+    function sceneUsesMedia(node, depth) {
+        if (!node || typeof node !== "object" || depth > 12) return false;
+        if (typeof node.type === "string" && MEDIA_SCENE_TYPES.includes(node.type)) return true;
+        if (Array.isArray(node)) {
+            for (const item of node) {
+                if (sceneUsesMedia(item, depth + 1)) return true;
+            }
+            return false;
+        }
+        for (const key of Object.keys(node)) {
+            if (sceneUsesMedia(node[key], depth + 1)) return true;
+        }
+        return false;
+    }
+
+    function canRasterInWorker() {
+        return rasterWorkerEnabled && !rasterWorkerBroken &&
+            !frameProvider && !mediaDecoder && Boolean(definition) &&
+            !definition.isStatic &&
+            !sceneUsesMedia(definition.scene, 0);
+    }
+
+    function ensureRasterWorker() {
+        if (rasterWorker || rasterWorkerBroken) return rasterWorker;
+        try {
+            rasterWorker = new Worker(
+                new URL("./raster-worker.js", import.meta.url),
+                { type: "module" }
+            );
+            rasterWorker.onmessage = handleWorkerMessage;
+            rasterWorker.onerror = event => {
+                console.warn("[amoled-runtime] raster worker failed; using main thread:",
+                    event.message || event);
+                dropRasterWorker();
+                syncRaster();
+            };
+        } catch (err) {
+            rasterWorkerBroken = true;
+        }
+        return rasterWorker;
+    }
+
+    function dropRasterWorker() {
+        rasterWorkerBroken = true;
+        rasterInFlight = false;
+        rasterPending = false;
+        workerScene = null;
+        if (rasterWorker) {
+            rasterWorker.terminate();
+            rasterWorker = null;
+        }
+    }
+
+    function handleWorkerMessage(event) {
+        const msg = event.data;
+        if (!msg) return;
+        if (msg.type === "error") {
+            console.warn("[amoled-runtime] raster worker error; using main thread:", msg.message);
+            dropRasterWorker();
+            syncRaster();
             return;
         }
+        if (msg.type !== "frame") return;
+
+        rasterInFlight = false;
+        if (msg.seq === rasterSeq) {
+            renderer.loadFrameBuffer(msg.width, msg.height, new Uint8ClampedArray(msg.buffer));
+            emit("frame", { t: lastRasterT });
+        }
+        if (rasterPending) {
+            rasterPending = false;
+            sendRaster();
+        }
+    }
+
+    function sendRaster() {
+        if (!rasterWorker) return;
+        if (workerScene !== definition) {
+            workerScene = definition;
+            rasterWorker.postMessage({ type: "scene", definition });
+        }
+        rasterSeq++;
+        rasterInFlight = true;
+        lastRasterT = sceneTime;
+        rasterWorker.postMessage({
+            type: "raster",
+            seq: rasterSeq,
+            t: sceneTime,
+            width: logicalW,
+            height: logicalH
+        });
+    }
+
+    function syncRaster() {
         workspace = rasterizeCurrent();
         renderer.loadFrameBuffer(logicalW, logicalH, workspace);
     }
@@ -139,8 +274,9 @@ export function createRuntime({ renderer }) {
                 }
 
                 mediaAdvance();
-                pushCurrentFrame();
-                emit("frame", { t: sceneTime });
+                // Async rasterization emits "frame" when the worker result
+                // is actually uploaded, not when the clock ticked.
+                if (pushCurrentFrame() !== "async") emit("frame", { t: sceneTime });
             } catch (err) {
                 emit("error", err);
             }
@@ -272,8 +408,7 @@ export function createRuntime({ renderer }) {
                     }
                 }
                 mediaAdvance();
-                pushCurrentFrame();
-                emit("frame", { t: sceneTime });
+                if (pushCurrentFrame() !== "async") emit("frame", { t: sceneTime });
             } catch (err) {
                 emit("error", err);
             }
@@ -303,6 +438,21 @@ export function createRuntime({ renderer }) {
             }
         },
 
+        /** Toggle off-main-thread rasterization (debug / old devices). */
+        setRasterWorkerEnabled(on) {
+            rasterWorkerEnabled = Boolean(on);
+            if (!rasterWorkerEnabled) {
+                rasterInFlight = false;
+                rasterPending = false;
+                workerScene = null;
+                if (rasterWorker) {
+                    rasterWorker.terminate();
+                    rasterWorker = null;
+                }
+            }
+        },
+        get isRasterWorkerActive() { return Boolean(rasterWorker); },
+
         get isRunning() { return running; },
         get definitionRef() { return definition; },
         get isStatic() { return Boolean(definition && definition.isStatic); },
@@ -318,6 +468,11 @@ export function createRuntime({ renderer }) {
             document.removeEventListener("visibilitychange", handleVisibility);
             window.removeEventListener("resize", handleResize);
             runtime.pause();
+            if (rasterWorker) {
+                rasterWorker.terminate();
+                rasterWorker = null;
+            }
+            rasterWorkerBroken = true;
             if (mediaDecoder) mediaDecoder.destroy();
             definition = null;
             assets = null;

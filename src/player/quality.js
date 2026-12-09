@@ -241,12 +241,6 @@ export function createQualityNegotiator(options) {
     };
 }
 
-/** Deterministic RNG exposure for hosts that need seeded decisions. */
-export function qualityRng(seed) {
-    return mulberry32(seed);
-}
-
-
 // ------------------------------------------------------------------
 // LEGACY: Phase 1 extraction kept for the standalone demo path until the
 // demo is replaced by the player everywhere. New code should use
@@ -280,16 +274,15 @@ export function createQualityGovernor(renderer, options = {}) {
     const LADDER = [
         null,
         { supersample: 1 },
-        { maxInternalPixels: Math.min(original.maxInternalPixels, 12582912) },
+        { maxInternalPixels: Math.min(original.maxInternalPixels, 4194304) },
         { maxDevicePixelRatio: 1 },
-        { maxInternalPixels: 5242880, maxDevicePixelRatio: 1 }
+        { maxInternalPixels: 2097152, maxDevicePixelRatio: 1 }
     ];
 
     const state = { step: 0, strikes: 0, goodStreak: 0, cooldownUntil: 0 };
-    let frames = 0;
     let lastTick = 0;
+    let lastRendered = null;   // renderer's own framesRendered counter
     let sampleTimer = null;
-    let rafHandle = 0;
     let disposed = false;
 
     function label() {
@@ -309,18 +302,13 @@ export function createQualityGovernor(renderer, options = {}) {
         onStateChange(label());
     }
 
-    function tickFrame() {
-        frames++;
-        rafHandle = requestAnimationFrame(tickFrame);
-    }
-
     function sample() {
         if (disposed) return;
         const now = performance.now();
 
         if (document.hidden || !isActive()) {
             lastTick = now;
-            frames = 0;
+            lastRendered = null;
             return;
         }
 
@@ -332,14 +320,21 @@ export function createQualityGovernor(renderer, options = {}) {
         const cost = typeof renderer.getRenderCost === "function"
             ? renderer.getRenderCost()
             : 0;
-        const measuredFps = frames * 1000 / elapsed;
-        frames = 0;
 
-        if (!cost) return;
+        // Count frames the renderer actually produced (from its own stats),
+        // not display refresh callbacks: rAF fires at 60 Hz even when the
+        // renderer only manages 15 fps.
+        const stats = typeof renderer.getStats === "function" ? renderer.getStats() : null;
+        const rendered = stats ? (stats.framesRendered || 0) : 0;
+        const delta = lastRendered === null ? 0 : Math.max(0, rendered - lastRendered);
+        lastRendered = rendered;
+        const measuredFps = delta * 1000 / elapsed;
+
+        if (!delta && !cost) return; // nothing rendered in this window
 
         const overloaded =
             cost > budgetMs * 0.85 ||
-            (measuredFps < targetFps * 0.7 && state.step > 0);
+            (delta > 0 && measuredFps < targetFps * 0.7);
 
         if (overloaded) {
             state.strikes++;
@@ -371,8 +366,7 @@ export function createQualityGovernor(renderer, options = {}) {
     function start() {
         if (sampleTimer || disposed) return;
         lastTick = performance.now();
-        frames = 0;
-        rafHandle = requestAnimationFrame(tickFrame);
+        lastRendered = null;
         sampleTimer = setInterval(sample, 1500);
     }
 
@@ -380,10 +374,6 @@ export function createQualityGovernor(renderer, options = {}) {
         if (sampleTimer) {
             clearInterval(sampleTimer);
             sampleTimer = null;
-        }
-        if (rafHandle) {
-            cancelAnimationFrame(rafHandle);
-            rafHandle = 0;
         }
     }
 

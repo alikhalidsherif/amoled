@@ -54,10 +54,6 @@
             }
         }
 
-        getFps() {
-            return this._fps;
-        }
-
         async load(source) {
             this.stop();
             this._removeElement();
@@ -104,8 +100,18 @@
             const w = Math.max(1, targetWidth | 0);
             const h = Math.max(1, targetHeight | 0);
 
-            this._canvas.width = w;
-            this._canvas.height = h;
+            // Assigning width/height resets and reallocates the backing store
+            // even when the value is unchanged; only touch it when it changed.
+            if (this._canvas.width !== w || this._canvas.height !== h) {
+                this._canvas.width = w;
+                this._canvas.height = h;
+            }
+
+            // Reusable packed-RGB output buffer (see startLoop consumers:
+            // each frame is uploaded synchronously before the next one).
+            if (!this._rgbOut || this._rgbOut.length !== w * h * 3) {
+                this._rgbOut = new Uint8ClampedArray(w * h * 3);
+            }
 
             // Black background
             this._ctx.fillStyle = "#000";
@@ -147,9 +153,11 @@
                 this._gifImageData = this._gifCtx.getImageData(0, 0, this._gifCanvas.width, this._gifCanvas.height);
             }
 
-            // Draw the frame patch
-            const frameImageData = new ImageData(patch, dims.width, dims.height);
-            this._gifCtx.putImageData(frameImageData, dims.left, dims.top);
+            // Draw the frame patch (cache the wrapper: it shares `patch`).
+            if (!frame._imageData) {
+                frame._imageData = new ImageData(patch, dims.width, dims.height);
+            }
+            this._gifCtx.putImageData(frame._imageData, dims.left, dims.top);
 
             this._gifDisposal = frame.disposalType || 0;
 
@@ -178,7 +186,7 @@
 
             const imageData = this._ctx.getImageData(0, 0, w, h);
             const rgba = imageData.data;
-            const rgb = new Uint8ClampedArray(w * h * 3);
+            const rgb = this._rgbOut;
             for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {
                 rgb[j] = rgba[i];
                 rgb[j + 1] = rgba[i + 1];
@@ -213,7 +221,7 @@
 
             const imageData = this._ctx.getImageData(0, 0, w, h);
             const rgba = imageData.data;
-            const rgb = new Uint8ClampedArray(w * h * 3);
+            const rgb = this._rgbOut;
             for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {
                 rgb[j] = rgba[i];
                 rgb[j + 1] = rgba[i + 1];
@@ -239,22 +247,27 @@
 
             const intervalMs = Math.max(1, Math.round(1000 / this._fps));
 
-            this._timerId = global.setInterval(() => {
-                if (!this._playing) return;
+            // Only animated media needs a loop; still images are rendered
+            // once below. Checking document.hidden BEFORE decoding keeps
+            // hidden tabs from burning CPU on GIF/video frames.
+            if (this.isAnimated()) {
+                this._timerId = global.setInterval(() => {
+                    if (!this._playing || document.hidden) return;
 
-                // GIF frame advancement uses its own timing
-                if (this._type === "gif" && this._gifFrames) {
-                    this._advanceGifFrame();
-                }
+                    // GIF frame advancement uses its own timing
+                    if (this._type === "gif" && this._gifFrames) {
+                        this._advanceGifFrame();
+                    }
 
-                // Video check
-                if (this._element instanceof HTMLVideoElement) {
-                    if (this._element.paused || this._element.ended) return;
-                }
+                    // Video check
+                    if (this._element instanceof HTMLVideoElement) {
+                        if (this._element.paused || this._element.ended) return;
+                    }
 
-                const frame = this.getFrame(this._targetWidth, this._targetHeight);
-                if (frame && callback) callback(frame);
-            }, intervalMs);
+                    const frame = this.getFrame(this._targetWidth, this._targetHeight);
+                    if (frame && callback) callback(frame);
+                }, intervalMs);
+            }
 
             // Fire first frame immediately
             if (this._type === "gif" && this._gifFrames) {
@@ -294,6 +307,16 @@
                 this._element.currentTime = 0;
             }
             this._frameCallback = null;
+        }
+
+        /** Stop playback and free decoded frames (used when media is cleared). */
+        release() {
+            // Abort any in-flight background GIF decode before dropping the
+            // frame array it appends to (same guard as load()/destroy()).
+            this._gifLoadGen = (this._gifLoadGen || 0) + 1;
+            this.stop();
+            this._gifFrames = null;
+            this._gifImageData = null;
         }
 
         resizeTarget(width, height) {
@@ -421,6 +444,8 @@
             // starts immediately. Full-frame LZW+palette work for large GIFs
             // can take seconds and would otherwise block boot and playback.
             const firstFrame = Gifuct.decompressFrame(imageFrames[0], parsed.gct, true);
+            firstFrame.pixels = null;
+            firstFrame.colorTable = null;
             this._gifFrames = [firstFrame];
             this._gifFrameIndex = 0;
             this._gifDisposal = null;
@@ -462,7 +487,14 @@
                 let n = CHUNK;
                 while (n-- > 0 && next < imageFrames.length) {
                     const frame = Gifuct.decompressFrame(imageFrames[next++], parsed.gct, true);
-                    if (frame) this._gifFrames.push(frame);
+                    if (frame) {
+                        // Only `patch` is ever consumed for rendering; the
+                        // raw RGBA `pixels` array and palette are dead weight
+                        // (tens of MB across a whole GIF).
+                        frame.pixels = null;
+                        frame.colorTable = null;
+                        this._gifFrames.push(frame);
+                    }
                 }
                 if (next < imageFrames.length) {
                     setTimeout(step, 0);

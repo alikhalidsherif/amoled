@@ -307,8 +307,12 @@
             this.gl = gl;
 
             // HDR targets when renderable; RGBA8 fallback still works because
-            // bloom threshold sits below 1.0.
-            this.hdr = Boolean(gl.getExtension("EXT_color_buffer_float"));
+            // bloom threshold sits below 1.0. Low-tier devices skip the
+            // extension: half-float targets double bandwidth for a bloom
+            // effect they can barely afford anyway.
+            const nav = global.navigator || {};
+            this._hdrAllowed = !((nav.deviceMemory || 8) <= 2 || (nav.hardwareConcurrency || 8) <= 4);
+            this.hdr = this._hdrAllowed && Boolean(gl.getExtension("EXT_color_buffer_float"));
 
             this.geometry = new AMOLED.DiamondPentileGeometry(this.config);
 
@@ -400,6 +404,23 @@
             this.bloomATarget = null;
             this.bloomBTarget = null;
 
+            // 1x1 opaque black used as the bloom input when bloom is off.
+            this.blackTexture = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, this.blackTexture);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texImage2D(
+                gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0,
+                gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255])
+            );
+
+            // Force the next resize() to rebuild after a context restore,
+            // and re-specify the source texture (it was just recreated).
+            this._lastResizeKey = null;
+            this._sourceKey = null;
+
             // Frame data must be re-uploaded after a rebuild.
             this._frameDirty = true;
         }
@@ -411,6 +432,7 @@
                 if (p) gl.deleteProgram(p);
             }
             if (this.sourceTexture) gl.deleteTexture(this.sourceTexture);
+            if (this.blackTexture) gl.deleteTexture(this.blackTexture);
             this._destroyTarget(this.sceneTarget);
             this._destroyTarget(this.bloomATarget);
             this._destroyTarget(this.bloomBTarget);
@@ -427,7 +449,7 @@
             console.info("[amoled-gpu] WebGL context restored; rebuilding pipeline.");
             // Extensions do NOT survive a context restore — re-request,
             // otherwise HDR targets are incomplete and nothing renders.
-            this.hdr = Boolean(this.gl.getExtension("EXT_color_buffer_float"));
+            this.hdr = this._hdrAllowed && Boolean(this.gl.getExtension("EXT_color_buffer_float"));
             try {
                 this._deleteGlResources();
             } catch (err) {
@@ -509,22 +531,26 @@
                 return;
             }
 
-            // Expand packed RGB into RGBA for upload.
-            const rgba = new Uint8Array(w * h * 4);
-            for (let i = 0, j = 0, n = w * h; i < n; i++) {
-                rgba[j++] = dataArray[i * 3];
-                rgba[j++] = dataArray[i * 3 + 1];
-                rgba[j++] = dataArray[i * 3 + 2];
-                rgba[j++] = 255;
-            }
-
+            // Upload the packed RGB buffer directly (UNPACK_ALIGNMENT 1
+            // handles odd row lengths) and reuse the texture storage when
+            // nothing changed: no per-frame RGBA expansion, no allocation,
+            // no texture reallocation.
             const gl = this.gl;
             gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
             gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-            gl.texImage2D(
-                gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0,
-                gl.RGBA, gl.UNSIGNED_BYTE, rgba
-            );
+            const sourceKey = "rgb:" + w + "x" + h;
+            if (this._sourceKey === sourceKey) {
+                gl.texSubImage2D(
+                    gl.TEXTURE_2D, 0, 0, 0, w, h,
+                    gl.RGB, gl.UNSIGNED_BYTE, dataArray
+                );
+            } else {
+                gl.texImage2D(
+                    gl.TEXTURE_2D, 0, gl.RGB8, w, h, 0,
+                    gl.RGB, gl.UNSIGNED_BYTE, dataArray
+                );
+                this._sourceKey = sourceKey;
+            }
 
             this.frameBuffer = { width: w, height: h };
             this.requestRender();
@@ -547,6 +573,8 @@
             gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
             gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+            // Format changed: the next RGB upload must re-specify storage.
+            this._sourceKey = "rgba:" + w + "x" + h;
             this.frameBuffer = { width: w, height: h };
             this.requestRender();
         }
@@ -591,6 +619,22 @@
             const deviceWidth = Math.max(1, Math.floor(cssWidth * dpr));
             const deviceHeight = Math.max(1, Math.floor(cssHeight * dpr));
 
+            // resize() is called from ResizeObserver, window resize AND every
+            // display-config update. Rebuilding the lattice is expensive
+            // (7-73 ms depending on viewport), so bail out unless an input
+            // that feeds the geometry/quality math actually changed.
+            const resizeKey = [
+                cssWidth, cssHeight, dpr,
+                this.config.autoPixelScale, this.config.pixelScale,
+                this.config.minPixelScale, this.config.maxPixelScale,
+                this.config.targetLogicalWidth, this.config.targetLogicalHeight,
+                this.config.rowPitchFactor, this.config.blackMatrixRatio,
+                this.config.greenSizeRatio, this.config.diamondSizeRatio,
+                this.config.supersample, this.config.maxInternalPixels
+            ].join("|");
+            if (this._lastResizeKey === resizeKey) return;
+            this._lastResizeKey = resizeKey;
+
             if (
                 this.canvas.width !== deviceWidth ||
                 this.canvas.height !== deviceHeight
@@ -622,7 +666,7 @@
                 2 / Math.max(0.25, this.currentPixelScale * dpr)
             );
             let ss = Math.max(requested, Math.min(4, minForPitch));
-            const budget = Math.max(1, Number(this.config.maxInternalPixels) || 33554432);
+            const budget = Math.max(1, Number(this.config.maxInternalPixels) || 8388608);
             while (ss > 1 && deviceWidth * deviceHeight * ss * ss > budget) {
                 ss -= 1;
             }
@@ -772,46 +816,56 @@
                     clamp01(cfg.activeLevel), inactiveLinear);
             });
 
-            // ---- Pass 2: bloom extraction at quarter res -----------------
-            // The bloom floor is a fraction of the panel's peak emitter
-            // luminance, not an absolute value — an absolute 0.70 sits above
-            // almost every real emission sample and bloom never fires.
-            const drivePeak = Math.min(1, clamp01(cfg.activeLevel) + inactiveLinear);
-            const gamma = positive(cfg.emitterGamma ?? D.emitterGamma);
-            const response = Math.pow(drivePeak, gamma);
-            const peakLum =
-                0.2126 * clamp01(cfg.redMaxOutput) * response +
-                0.7152 * clamp01(cfg.greenMaxOutput) * response +
-                0.0722 * clamp01(cfg.blueMaxOutput) * response;
+            // ---- Passes 2-4: bloom extraction + separable blur -----------
+            // Skipped entirely when intensity is 0 (the default): the
+            // extraction would write black, the blurs would process black,
+            // and the composite would add nothing.
+            const bloomOn = clamp01(cfg.bloomIntensity) > 0;
+            if (bloomOn) {
+                // The bloom floor is a fraction of the panel's peak emitter
+                // luminance, not an absolute value — an absolute 0.70 sits
+                // above almost every real emission sample and bloom never fires.
+                const drivePeak = Math.min(1, clamp01(cfg.activeLevel) + inactiveLinear);
+                const gamma = positive(cfg.emitterGamma ?? D.emitterGamma);
+                const response = Math.pow(drivePeak, gamma);
+                const peakLum =
+                    0.2126 * clamp01(cfg.redMaxOutput) * response +
+                    0.7152 * clamp01(cfg.greenMaxOutput) * response +
+                    0.0722 * clamp01(cfg.blueMaxOutput) * response;
 
-            this._drawPass(this.bloomATarget, this.progBright, () => {
-                gl.activeTexture(gl.TEXTURE0);
-                gl.bindTexture(gl.TEXTURE_2D, this.sceneTarget.tex);
-                gl.uniform1i(this.uBright("uScene"), 0);
-                gl.uniform1f(this.uBright("uThreshold"),
-                    clamp01(cfg.bloomThreshold) * peakLum);
-                gl.uniform1f(this.uBright("uPower"), positive(cfg.bloomPower ?? D.bloomPower));
-                gl.uniform1f(this.uBright("uStrength"), clamp01(cfg.bloomIntensity));
-            });
+                this._drawPass(this.bloomATarget, this.progBright, () => {
+                    gl.activeTexture(gl.TEXTURE0);
+                    gl.bindTexture(gl.TEXTURE_2D, this.sceneTarget.tex);
+                    gl.uniform1i(this.uBright("uScene"), 0);
+                    gl.uniform1f(this.uBright("uThreshold"),
+                        clamp01(cfg.bloomThreshold) * peakLum);
+                    gl.uniform1f(this.uBright("uPower"), positive(cfg.bloomPower ?? D.bloomPower));
+                    gl.uniform1f(this.uBright("uStrength"), clamp01(cfg.bloomIntensity));
+                });
 
-            // ---- Passes 3/4: separable blur ------------------------------
-            this._computeBlurWeights(positive(cfg.bloomRadius ?? D.bloomRadius) / 4);
+                // Weights only depend on the radius; recompute on change.
+                const blurRadius = positive(cfg.bloomRadius ?? D.bloomRadius);
+                if (this._blurRadius !== blurRadius) {
+                    this._blurRadius = blurRadius;
+                    this._computeBlurWeights(blurRadius / 4);
+                }
 
-            this._drawPass(this.bloomBTarget, this.progBlur, () => {
-                gl.activeTexture(gl.TEXTURE0);
-                gl.bindTexture(gl.TEXTURE_2D, this.bloomATarget.tex);
-                gl.uniform1i(this.uBlur("uTex"), 0);
-                gl.uniform2f(this.uBlur("uDir"), 1 / this.bloomATarget.width, 0);
-                gl.uniform1fv(this.uBlur("uWeights[0]"), this.blurWeights);
-            });
+                this._drawPass(this.bloomBTarget, this.progBlur, () => {
+                    gl.activeTexture(gl.TEXTURE0);
+                    gl.bindTexture(gl.TEXTURE_2D, this.bloomATarget.tex);
+                    gl.uniform1i(this.uBlur("uTex"), 0);
+                    gl.uniform2f(this.uBlur("uDir"), 1 / this.bloomATarget.width, 0);
+                    gl.uniform1fv(this.uBlur("uWeights[0]"), this.blurWeights);
+                });
 
-            this._drawPass(this.bloomATarget, this.progBlur, () => {
-                gl.activeTexture(gl.TEXTURE0);
-                gl.bindTexture(gl.TEXTURE_2D, this.bloomBTarget.tex);
-                gl.uniform1i(this.uBlur("uTex"), 0);
-                gl.uniform2f(this.uBlur("uDir"), 0, 1 / this.bloomBTarget.height);
-                gl.uniform1fv(this.uBlur("uWeights[0]"), this.blurWeights);
-            });
+                this._drawPass(this.bloomATarget, this.progBlur, () => {
+                    gl.activeTexture(gl.TEXTURE0);
+                    gl.bindTexture(gl.TEXTURE_2D, this.bloomBTarget.tex);
+                    gl.uniform1i(this.uBlur("uTex"), 0);
+                    gl.uniform2f(this.uBlur("uDir"), 0, 1 / this.bloomBTarget.height);
+                    gl.uniform1fv(this.uBlur("uWeights[0]"), this.blurWeights);
+                });
+            }
 
             // ---- Pass 5: composite + sRGB encode to screen ----------------
             this._drawPass(null, this.progComposite, () => {
@@ -819,7 +873,10 @@
                 gl.bindTexture(gl.TEXTURE_2D, this.sceneTarget.tex);
                 gl.uniform1i(this.uComposite("uScene"), 0);
                 gl.activeTexture(gl.TEXTURE1);
-                gl.bindTexture(gl.TEXTURE_2D, this.bloomATarget.tex);
+                gl.bindTexture(
+                    gl.TEXTURE_2D,
+                    bloomOn ? this.bloomATarget.tex : this.blackTexture
+                );
                 gl.uniform1i(this.uComposite("uBloom"), 1);
             });
 

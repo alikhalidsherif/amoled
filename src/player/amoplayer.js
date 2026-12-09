@@ -32,15 +32,15 @@ export default class AMOLEDPlayer {
         // Phase 8: quality negotiation (FPS-primary signal, whitelisted keys).
         this._measuredFps = 0;
         let frames = 0;
-        let lastTick = performance.now();
-        const countFrame = () => { frames++; lastTick = performance.now(); };
-        const fpsCounter = setInterval(() => {
+        let windowStart = performance.now();
+        const countFrame = () => { frames++; };
+        this.runtime.on("frame", countFrame);
+        this._fpsInterval = setInterval(() => {
             const now = performance.now();
-            this._measuredFps = Math.round(frames * 1000 / Math.max(1, now - lastTick));
+            this._measuredFps = Math.round(frames * 1000 / Math.max(1, now - windowStart));
             frames = 0;
-            lastTick = now;
+            windowStart = now;
         }, 1500);
-        this._fpsInterval = fpsCounter;
 
         this.qualityNegotiator = createQualityNegotiator({
             renderer,
@@ -103,6 +103,7 @@ export default class AMOLEDPlayer {
                 !parsed.definition.isStatic &&
                 !this._forceCpuRaster &&
                 this.renderer.config.gpuRaster === true &&
+                typeof this.renderer.loadSourceTexture === "function" &&
                 GpuExpressionRasterizer.isSupported()) {
 
                 // Lazy provider: instance created AFTER the runtime negotiates

@@ -36,6 +36,8 @@ const sampleCanvas = () => page.evaluate(() => {
 });
 
 await page.goto(`http://127.0.0.1:${port}/sim/index.html?scene=scenes/procedural.amo`, { waitUntil: "domcontentloaded", timeout: 60000 });
+// The player graph is dynamically imported when ?scene= is present.
+await page.waitForFunction(() => window.__player, { timeout: 30000 });
 if (!await waitForRender()) fail("no render completed");
 
 // --- plasma animates ---

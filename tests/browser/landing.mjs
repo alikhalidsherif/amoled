@@ -1,4 +1,4 @@
-// Landing acceptance (/): butterflies attract on a live AMOLED canvas,
+// Landing acceptance (/): the flowing attract field renders on a live AMOLED canvas,
 // tier-based pitch at 1x supersample, serif hero, CTAs, accent drift
 // running — and a reduced-motion page that renders one static frame.
 import puppeteer from "puppeteer-core";
@@ -76,10 +76,15 @@ const boot = await page.evaluate(() => ({
     stats: window.__landing.sim.getStats()
 }));
 if (![4, 6, 10].includes(boot.tier.pitch)) fail(`unexpected tier pitch ${boot.tier.pitch}`);
-if (![5, 8, 12].includes(boot.tier.butterflies)) fail(`unexpected tier butterfly count ${boot.tier.butterflies}`);
+if (![2, 3].includes(boot.tier.octaves)) fail(`unexpected tier noise detail ${boot.tier.octaves}`);
 if (boot.stats.supersample !== 1) fail(`landing supersample must be 1x (got ${boot.stats.supersample})`);
 
 if (!(await page.evaluate(LIT_PROBE) > 20)) fail("landing canvas rendered no lit subpixels");
+
+// the optional wasm kernel must upgrade the JS reference over http
+if (!await waitForMain(page, () => window.__landing.attractKernel() === "wasm", 10000)) {
+    fail("wasm attract kernel did not load (JS fallback still active)");
+}
 
 // canvas must actually animate: two frames sampled ~2.5s apart differ
 const frames = await page.evaluate(async () => {

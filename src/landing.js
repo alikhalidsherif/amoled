@@ -1,26 +1,28 @@
 // Landing page boot (px.ali.et): a live AMOLED simulation behind the hero.
-// Frame source is the butterfly attract animation (src/attract.js); falls
+// Frame source is the flowing-color attract field (src/attract.js); falls
 // back to the static test pattern if anything is unavailable.
+import { loadAttractKernel } from "./attract-wasm.js";
+
 {
     const AMOLED = window.AMOLED || (window.AMOLED = {});
 
     const GPUPentileSimulator = AMOLED.GPUPentileSimulator;
     const AMOLEDRenderer = AMOLED.AMOLEDRenderer;
-    const createButterflyFrame = AMOLED.createButterflyFrame;
+    const createAttractFrame = AMOLED.createAttractFrame;
 
-    // Device capacity -> pitch (px per subpixel cell), DPR cap, and logical
-    // resolution. Low-tier phones get a visibly coarser grid with fewer
-    // butterflies; desktops get the fine grid. Supersampling stays at 1x
-    // here — the attract loop is ambient, not a specimen render.
+    // Device capacity -> pitch (px per subpixel cell), DPR cap, logical
+    // resolution and noise detail. Low-tier phones get a visibly coarser
+    // grid and a cheaper field; desktops get the fine grid. Supersampling
+    // stays at 1x here — the attract loop is ambient, not a specimen render.
     function detectTier() {
         const mem = navigator.deviceMemory || 8;          // Chromium-only
         const cores = navigator.hardwareConcurrency || 8;
         const small = Math.min(screen.width, screen.height) <= 500;
         const coarse = window.devicePixelRatio > 1.5 ? 1 : 0;
         const score = (mem <= 2 ? 2 : mem <= 4 ? 1 : 0) + (cores <= 4 ? 1 : 0) + small + coarse;
-        if (score >= 3) return { pitch: 10, dpr: 1, width: 190, butterflies: 5 };
-        if (score >= 1) return { pitch: 6, dpr: 1.5, width: 300, butterflies: 8 };
-        return { pitch: 4, dpr: 2, width: 380, butterflies: 12 };
+        if (score >= 3) return { pitch: 10, dpr: 1, width: 190, octaves: 2 };
+        if (score >= 1) return { pitch: 6, dpr: 1.5, width: 300, octaves: 2 };
+        return { pitch: 4, dpr: 2, width: 380, octaves: 3 };
     }
 
     const tier = detectTier();
@@ -51,17 +53,28 @@
     const sim = createSimulator();
     const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+    // Upgrade to the compiled kernel once it arrives; the JS reference runs
+    // until then (and forever if anything fails). Reduced motion renders one
+    // static frame, so the wasm fetch would be pure waste there.
+    let attractFrame = createAttractFrame;
+    if (!reduceMotion) {
+        loadAttractKernel("/src/attract.wasm").then(kernel => {
+            if (kernel) attractFrame = kernel;
+        });
+    }
+
     let frame = null;
     let last = 0;
     let raf = 0;
     const FPS = 30;
 
     function renderFrame(t) {
-        if (!createButterflyFrame) return;
+        if (!createAttractFrame) return;
         const stats = sim.getStats();
         const w = stats.gridCols;
         const h = stats.gridRows;
-        frame = createButterflyFrame(w, h, t, { count: tier.butterflies, seed: 7 });
+        const opts = { octaves: tier.octaves, seed: 7 };
+        frame = attractFrame(w, h, t, opts) || createAttractFrame(w, h, t, opts);
         sim.loadFrameBuffer(w, h, frame);
     }
 
@@ -99,6 +112,12 @@
         if (document.hidden) stop(); else start();
     });
 
-    window.__landing = { sim, tier, renderFrame };
+    window.__landing = {
+        sim,
+        tier,
+        renderFrame,
+        // "js" until the compiled kernel swaps in ("wasm" afterwards).
+        attractKernel: () => (attractFrame === createAttractFrame ? "js" : "wasm")
+    };
     start();
 }

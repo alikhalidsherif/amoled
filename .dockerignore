@@ -1,0 +1,11 @@
+# Keep the image the size of the actual runtime payload.
+.git
+.gitignore
+node_modules
+screenshots
+tests
+tools
+docs
+*.md
+docker-compose.yml
+package.json

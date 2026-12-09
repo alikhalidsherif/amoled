@@ -42,7 +42,7 @@
         // their own WebGL2 context). Opt-in until validated across devices;
         // CPU rasterization remains the default reference path.
         gpuRaster: false,
-        maxInternalPixels: 33554432, // hard cap on emission-pass fragments
+        maxInternalPixels: 8388608,  // hard cap on emission-pass fragments
 
         // Large-scale bloom (§12) — floor is a fraction of peak luminance
         bloomThreshold: 0.45,
