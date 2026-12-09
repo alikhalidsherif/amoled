@@ -2832,7 +2832,16 @@ function clampPreviewWidth(px) {
     if (!divider) return;
     const saved = parseFloat(localStorage.getItem(PREVIEW_W_KEY));
     applyPreviewWidth(Number.isFinite(saved) ? saved : PREVIEW_W_DEFAULT);
+    const canvas = $("preview-canvas");
     let dragging = false, dragStartX = 0, startW = 0;
+    let pendingW = null, rafId = 0;
+
+    function flushWidth() {
+        rafId = 0;
+        if (pendingW === null) return;
+        applyPreviewWidth((pendingW / document.body.clientWidth) * 100);
+        pendingW = null;
+    }
 
     divider.addEventListener("pointerdown", e => {
         if (window.innerWidth < 1000) return;
@@ -2841,16 +2850,41 @@ function clampPreviewWidth(px) {
         startW = $("preview-section").getBoundingClientRect().width;
         divider.setPointerCapture(e.pointerId);
         document.body.classList.add("col-resizing");
+        // Hold the rendered frame still while the split moves: resizing the
+        // PenTile viewport on every pointermove squashed the preview and
+        // rebuilt the lattice dozens of times per second. The canvas keeps
+        // its current size (clipped or letterboxed) and resizes once on
+        // release.
+        if (canvas) {
+            const r = canvas.getBoundingClientRect();
+            canvas.style.width = r.width + "px";
+            canvas.style.height = r.height + "px";
+        }
+        if (sim && sim.setResizePaused) sim.setResizePaused(true);
     });
     divider.addEventListener("pointermove", e => {
         if (!dragging) return;
-        const w = clampPreviewWidth(startW + (e.clientX - dragStartX));
-        applyPreviewWidth((w / document.body.clientWidth) * 100);
+        pendingW = clampPreviewWidth(startW + (e.clientX - dragStartX));
+        // One layout update per frame; the renderer is paused anyway.
+        if (!rafId) rafId = requestAnimationFrame(flushWidth);
     });
     const endDrag = () => {
         if (!dragging) return;
         dragging = false;
         document.body.classList.remove("col-resizing");
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+        if (pendingW !== null) {
+            applyPreviewWidth((pendingW / document.body.clientWidth) * 100);
+            pendingW = null;
+        }
+        if (canvas) {
+            canvas.style.width = "";
+            canvas.style.height = "";
+        }
+        if (sim && sim.setResizePaused) {
+            sim.setResizePaused(false);
+            sim.resize();
+        }
         const pv = $("preview-section").getBoundingClientRect().width;
         localStorage.setItem(PREVIEW_W_KEY, String((pv / document.body.clientWidth) * 100));
     };

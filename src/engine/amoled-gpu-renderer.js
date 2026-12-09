@@ -608,7 +608,17 @@
             }
         }
 
+        /**
+         * Suspend resize work while the host is running a continuous layout
+         * drag (e.g. the studio's preview/editor split). The host calls
+         * resize() once when the drag ends.
+         */
+        setResizePaused(paused) {
+            this._resizePaused = Boolean(paused);
+        }
+
         resize() {
+            if (this._resizePaused) return;
             const rect = this.container.getBoundingClientRect();
             const cssWidth = Math.max(1, Math.floor(rect.width));
             const cssHeight = Math.max(1, Math.floor(rect.height));

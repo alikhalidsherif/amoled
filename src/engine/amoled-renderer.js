@@ -120,7 +120,13 @@
             }
         }
 
+        /** Suspend resize work during a continuous host layout drag. */
+        setResizePaused(paused) {
+            this._resizePaused = Boolean(paused);
+        }
+
         resize() {
+            if (this._resizePaused) return;
             var rect = this.container.getBoundingClientRect();
             var cssWidth = Math.max(1, Math.floor(rect.width));
             var cssHeight = Math.max(1, Math.floor(rect.height));
