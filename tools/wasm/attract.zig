@@ -76,16 +76,17 @@ fn hueChannel(h: f64, s: f64, l: f64, n: f64) f64 {
     return l - a * @max(-1.0, m);
 }
 
-fn buildPalette(lut: *[768]u8, time: f64) void {
-    const hue_shift = @mod(time * 0.006, 1.0);
+fn buildPalette(lut: *[768]u8, time: f64, hue_deg: f64) void {
+    const base = @mod(hue_deg, 360.0) / 360.0;
+    const drift = @mod(time * 0.004, 1.0);
     var i: u32 = 0;
     while (i < 256) : (i += 1) {
         const f = @as(f64, @floatFromInt(i)) / 255.0;
-        const h = @mod(f * 0.78 + hue_shift, 1.0);
-        const l = 0.10 + 0.38 * f;
-        lut[i * 3] = toU8Clamp(hueChannel(h, 0.82, l, 0) * 255.0);
-        lut[i * 3 + 1] = toU8Clamp(hueChannel(h, 0.82, l, 8) * 255.0);
-        lut[i * 3 + 2] = toU8Clamp(hueChannel(h, 0.82, l, 4) * 255.0);
+        const h = @mod(base + (f - 0.45) * 0.17 + drift * 0.05 + 1.0, 1.0);
+        const l = 0.16 + 0.52 * f;
+        lut[i * 3] = toU8Clamp(hueChannel(h, 0.78, l, 0) * 255.0);
+        lut[i * 3 + 1] = toU8Clamp(hueChannel(h, 0.78, l, 8) * 255.0);
+        lut[i * 3 + 2] = toU8Clamp(hueChannel(h, 0.78, l, 4) * 255.0);
     }
 }
 
@@ -105,7 +106,8 @@ fn toU8Clamp(x: f64) u8 {
 }
 
 /// Fill the static frame buffer; returns the byte length (0 on bad input).
-export fn fill(w: u32, h: u32, time: f64, oct_in: u32, seed: i32) u32 {
+/// `hue_deg` is the page accent hue in degrees.
+export fn fill(w: u32, h: u32, time: f64, oct_in: u32, seed: i32, hue_deg: f64) u32 {
     if (w == 0 or h == 0) return 0;
     const n: u64 = @as(u64, w) * @as(u64, h) * 3;
     if (n > MAX_FRAME) return 0;
@@ -114,7 +116,7 @@ export fn fill(w: u32, h: u32, time: f64, oct_in: u32, seed: i32) u32 {
     const sd: i32 = if (seed == 0) 7 else seed;
 
     var lut: [768]u8 = undefined;
-    buildPalette(&lut, time);
+    buildPalette(&lut, time, hue_deg);
 
     const inv = 1.0 / @as(f64, @floatFromInt(if (w > h) w else h));
     const t1 = time * 0.055;
@@ -136,10 +138,12 @@ export fn fill(w: u32, h: u32, time: f64, oct_in: u32, seed: i32) u32 {
                 oct,
             );
 
-            const mask = (v - 0.30) * 2.0;
+            const vc = 0.5 + (v - 0.5) * 1.35;
+            const nn: f64 = if (vc < 0) 0 else if (vc > 1) 1 else vc;
+            const mask = (nn - 0.16) / 0.68;
             const k: f64 = if (mask <= 0) 0 else if (mask >= 1) 1 else mask * mask;
 
-            var idx: i32 = @intFromFloat(@trunc(v * 255.0));
+            var idx: i32 = @intFromFloat(@trunc(nn * 255.0));
             if (idx < 0) idx = 0;
             if (idx > 255) idx = 255;
             const li: usize = @as(usize, @intCast(idx)) * 3;

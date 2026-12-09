@@ -73,7 +73,10 @@ import { loadAttractKernel } from "./attract-wasm.js";
         const stats = sim.getStats();
         const w = stats.gridCols;
         const h = stats.gridRows;
-        const opts = { octaves: tier.octaves, seed: 7 };
+        // Follow the drifting UI accent so the field always reads in the
+        // same color family as the buttons.
+        const hue = window.__hueDrift ? window.__hueDrift.current() : 250;
+        const opts = { octaves: tier.octaves, seed: 7, hue };
         frame = attractFrame(w, h, t, opts) || createAttractFrame(w, h, t, opts);
         sim.loadFrameBuffer(w, h, frame);
     }

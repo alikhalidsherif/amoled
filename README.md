@@ -27,7 +27,7 @@ Built for display enthusiasts who want to see and manipulate actual subpixel str
 - **Canvas 2D fallback** — automatic when WebGL2 is unavailable
 - **Aspect-ratio preservation** — letterbox/pillarbox black padding for non-matching sources
 - **Auto-density scaling** — adapts to any screen size while keeping subpixels visible
-- **Landing page** — "Your Display, Magnified." hero over a live flowing-color attract field (domain-warped noise through a hue ramp), device-tier pitch and detail, `prefers-reduced-motion` aware, with a scroll-in "About & mechanics" tray of crawlable subpixel documentation
+- **Landing page** — "See the Lattice, Emitter by Emitter." hero over a live flowing-color attract field (domain-warped noise through the drifting accent hue), device-tier pitch and detail, `prefers-reduced-motion` aware, with a scroll-in "About & mechanics" tray of crawlable subpixel documentation
 - **Randomized accent** — the hue cycles the full wheel in 120s starting from a
   fresh random color on every page load; reduced motion falls back to static blue
 - **SEO & social** — per-page meta + JSON-LD (incl. FAQPage on `/` and `/guide/`),

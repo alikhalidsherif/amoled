@@ -57,15 +57,16 @@
     const LUT_N = 256;
     const lut = new Uint8ClampedArray(LUT_N * 3);
 
-    function buildPalette(time) {
-        const hueShift = (time * 0.006) % 1;
+    function buildPalette(time, hueDeg) {
+        const base = (((hueDeg % 360) + 360) % 360) / 360;
+        const drift = (time * 0.004) % 1;
         for (let i = 0; i < LUT_N; i++) {
             const f = i / (LUT_N - 1);
-            const [r, g, b] = hslToRgb(
-                (f * 0.78 + hueShift) % 1,
-                0.82,
-                0.10 + 0.38 * f
-            );
+            // Analogous sweep around the page accent (the drifting button
+            // hue): every stop still reads as "the accent color", with
+            // enough spread for the mixing to be visible.
+            const hue = (base + (f - 0.45) * 0.17 + drift * 0.05 + 1) % 1;
+            const [r, g, b] = hslToRgb(hue, 0.78, 0.16 + 0.52 * f);
             lut[i * 3] = r * 255;
             lut[i * 3 + 1] = g * 255;
             lut[i * 3 + 2] = b * 255;
@@ -81,17 +82,20 @@
      * @param {number} width
      * @param {number} height
      * @param {number} t - seconds.
-     * @param {{octaves?:number, seed?:number}} [opts]
+     * @param {{octaves?:number, seed?:number, hue?:number}} [opts]
+     *   hue = accent hue in degrees (matches the drifting UI accent).
      */
     function createAttractFrame(width, height, t, opts) {
         const w = Math.max(1, width | 0);
         const h = Math.max(1, height | 0);
         const octaves = Math.max(1, Math.min(5, (opts && opts.octaves) | 0 || 3));
         const seed = (opts && opts.seed) | 0 || 7;
+        const hue = opts && typeof opts.hue === "number" && Number.isFinite(opts.hue)
+            ? opts.hue : 250;
         const data = new Uint8ClampedArray(w * h * 3);
 
         const time = Number.isFinite(t) ? t : 0;
-        buildPalette(time);
+        buildPalette(time, hue);
 
         // Aspect-preserving normalized coordinates (short side = 1).
         const inv = 1 / Math.max(w, h);
@@ -115,11 +119,15 @@
                     octaves
                 );
 
-                // Deep black valleys, glowing ridges.
-                const mask = (v - 0.30) * 2.0;
+                // Contrast-expanded field: deeper valleys, hotter ridges,
+                // and a much larger share of the frame above the visibility
+                // floor (the PenTile emitter response eats a lot of it).
+                const vc = 0.5 + (v - 0.5) * 1.35;
+                const nn = vc < 0 ? 0 : vc > 1 ? 1 : vc;
+                const mask = (nn - 0.16) / 0.68;
                 const k = mask <= 0 ? 0 : mask >= 1 ? 1 : mask * mask;
 
-                const idx = Math.min(LUT_N - 1, Math.max(0, (v * (LUT_N - 1)) | 0)) * 3;
+                const idx = Math.min(LUT_N - 1, Math.max(0, (nn * (LUT_N - 1)) | 0)) * 3;
                 data[o++] = lut[idx] * k;
                 data[o++] = lut[idx + 1] * k;
                 data[o++] = lut[idx + 2] * k;

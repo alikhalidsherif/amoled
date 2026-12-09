@@ -41,17 +41,17 @@ ok(exact, `fbm bit-exact (worst delta ${worst})`);
 // --- full frame parity ---
 const jsFrame = globalThis.AMOLED.createAttractFrame;
 const cases = [
-    [200, 120, 3.3, 3, 7],
-    [320, 180, 0, 2, 7],
-    [97, 245, 11.7, 4, 42],
-    [380, 214, 6.1, 5, -5]
+    [200, 120, 3.3, 3, 7, 250],
+    [320, 180, 0, 2, 7, 140],
+    [97, 245, 11.7, 4, 42, 20],
+    [380, 214, 6.1, 5, -5, 305]
 ];
-for (const [w, h, t, oct, seed] of cases) {
-    const n = ex.fill(w, h, t, oct, seed);
+for (const [w, h, t, oct, seed, hue] of cases) {
+    const n = ex.fill(w, h, t, oct, seed, hue);
     ok(n === w * h * 3, `fill(${w}x${h}) returns length`);
     const ptr = ex.frame_ptr();
     const wasmOut = new Uint8Array(ex.memory.buffer, ptr, n);
-    const jsOut = jsFrame(w, h, t, { octaves: oct, seed });
+    const jsOut = jsFrame(w, h, t, { octaves: oct, seed, hue });
     let maxDiff = 0;
     let diffCount = 0;
     for (let i = 0; i < n; i++) {
@@ -63,8 +63,8 @@ for (const [w, h, t, oct, seed] of cases) {
 }
 
 // --- guards ---
-ok(ex.fill(0, 10, 1, 3, 7) === 0, "zero width rejected");
-ok(ex.fill(4096, 4096, 1, 3, 7) === 0, "oversize frame rejected");
+ok(ex.fill(0, 10, 1, 3, 7, 250) === 0, "zero width rejected");
+ok(ex.fill(4096, 4096, 1, 3, 7, 250) === 0, "oversize frame rejected");
 ok(ptrInBounds(), "frame pointer is inside wasm memory");
 function ptrInBounds() {
     const ptr = ex.frame_ptr();

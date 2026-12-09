@@ -129,7 +129,7 @@ const hero = await page.evaluate(() => {
         })()
     };
 });
-if (!hero.h1 || !/Your Display, Magnified/.test(hero.h1)) fail(`hero headline missing (${hero.h1})`);
+if (!hero.h1 || !/See the Lattice, Emitter by Emitter/.test(hero.h1)) fail(`hero headline missing (${hero.h1})`);
 if (!/Instrument Serif/.test(hero.serif)) fail(`hero must use the serif face (got ${hero.serif})`);
 if (hero.primaryHref !== "/sim/") fail(`primary CTA should point to /sim/ (got ${hero.primaryHref})`);
 if (hero.secondaryHref !== "/gen/") fail(`secondary CTA should point to /gen/ (got ${hero.secondaryHref})`);

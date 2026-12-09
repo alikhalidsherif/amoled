@@ -30,7 +30,8 @@ export async function loadAttractKernel(url) {
         return function attractFrameWasm(w, h, t, opts) {
             const oct = Math.max(1, Math.min(5, (opts && opts.octaves) | 0 || 3));
             const seed = (opts && opts.seed) | 0 || 7;
-            const n = ex.fill(w | 0, h | 0, Number(t) || 0, oct, seed) >>> 0;
+            const hue = opts && Number.isFinite(opts.hue) ? opts.hue : 250;
+            const n = ex.fill(w | 0, h | 0, Number(t) || 0, oct, seed, hue) >>> 0;
             if (!n || n > ex.frame_capacity()) return null;
             const ptr = ex.frame_ptr();
             if (ptr + n > ex.memory.buffer.byteLength) return null;
