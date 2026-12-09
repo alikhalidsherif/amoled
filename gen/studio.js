@@ -2833,14 +2833,32 @@ function clampPreviewWidth(px) {
     const saved = parseFloat(localStorage.getItem(PREVIEW_W_KEY));
     applyPreviewWidth(Number.isFinite(saved) ? saved : PREVIEW_W_DEFAULT);
     const canvas = $("preview-canvas");
+    const shell = $("shell");
     let dragging = false, dragStartX = 0, startW = 0;
     let pendingW = null, rafId = 0;
+    let frozen = null;   // canvas size at pointerdown
+
+    // Uniformly fit the frozen frame inside the changing pane: letterbox,
+    // never stretch and never crop, so the visible aspect stays constant
+    // until the real resize on release.
+    function fitFrozenCanvas() {
+        if (!frozen || !canvas || !shell) return;
+        const sr = shell.getBoundingClientRect();
+        const scale = Math.min(1, sr.width / frozen.w, sr.height / frozen.h);
+        const w = Math.max(1, frozen.w * scale);
+        const h = Math.max(1, frozen.h * scale);
+        canvas.style.width = w + "px";
+        canvas.style.height = h + "px";
+        canvas.style.marginLeft = Math.max(0, (sr.width - w) / 2) + "px";
+        canvas.style.marginTop = Math.max(0, (sr.height - h) / 2) + "px";
+    }
 
     function flushWidth() {
         rafId = 0;
         if (pendingW === null) return;
         applyPreviewWidth((pendingW / document.body.clientWidth) * 100);
         pendingW = null;
+        fitFrozenCanvas();
     }
 
     divider.addEventListener("pointerdown", e => {
@@ -2857,8 +2875,7 @@ function clampPreviewWidth(px) {
         // release.
         if (canvas) {
             const r = canvas.getBoundingClientRect();
-            canvas.style.width = r.width + "px";
-            canvas.style.height = r.height + "px";
+            frozen = { w: r.width, h: r.height };
         }
         if (sim && sim.setResizePaused) sim.setResizePaused(true);
     });
@@ -2877,9 +2894,12 @@ function clampPreviewWidth(px) {
             applyPreviewWidth((pendingW / document.body.clientWidth) * 100);
             pendingW = null;
         }
+        frozen = null;
         if (canvas) {
             canvas.style.width = "";
             canvas.style.height = "";
+            canvas.style.marginLeft = "";
+            canvas.style.marginTop = "";
         }
         if (sim && sim.setResizePaused) {
             sim.setResizePaused(false);
